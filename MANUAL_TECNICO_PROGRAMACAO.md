@@ -592,6 +592,78 @@ Métodos Kotlin principais:
 | `readConfig()` | Lê `SharedPreferences`. |
 | `saveConfig()` | Salva `SharedPreferences`. |
 
+### 17.1 Onde encontrar o APK
+
+O APK não fica dentro do firmware do ESP32 nem é criado pelo PlatformIO. Ele é gerado separadamente pelo Gradle, dentro do projeto `android-app`.
+
+Depois da compilação, procure nestes caminhos:
+
+| Tipo | Caminho a partir da raiz do projeto | Uso recomendado |
+|---|---|---|
+| Debug | `android-app/app/build/outputs/apk/debug/app-debug.apk` | Testes e instalação manual durante o desenvolvimento. |
+| Release | `android-app/app/build/outputs/apk/release/app-release.apk` | Distribuição, desde que esteja assinado corretamente. |
+
+Na cópia atual do workspace, nenhum APK está presente nessas pastas. Os diretórios `build/` são arquivos gerados e normalmente não são enviados ao GitHub. Portanto, baixar somente o código-fonte do repositório não garante que um APK pronto esteja incluído.
+
+Para gerar o APK de debug no Windows:
+
+```powershell
+cd android-app
+.\gradlew.bat assembleDebug
+```
+
+Ao final, confirme a existência de:
+
+```text
+android-app/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Também é possível abrir a pasta `android-app` no Android Studio, aguardar a sincronização do Gradle e usar **Build > Build APK(s)**.
+
+### 17.2 Como transferir o APK para o celular
+
+O arquivo `app-debug.apk` ou `app-release.apk` pode ser transferido por:
+
+- cabo USB;
+- Google Drive, OneDrive ou serviço equivalente;
+- e-mail ou aplicativo de mensagens, quando permitido;
+- compartilhamento pela rede local.
+
+Não altere a extensão `.apk`. No celular, localize o arquivo pelo aplicativo **Arquivos**, **Meus Arquivos** ou pelo gerenciador de downloads.
+
+### 17.3 Como instalar manualmente no Android
+
+Os nomes das telas podem variar conforme o fabricante e a versão do Android.
+
+1. Toque no arquivo APK no celular.
+2. Se o Android bloquear a instalação, abra a opção apresentada para permitir aplicativos dessa fonte.
+3. Autorize temporariamente o aplicativo usado para abrir o APK, como **Arquivos**, **Chrome** ou **Drive**.
+4. Volte à instalação e toque em **Instalar**.
+5. Ao terminar, toque em **Abrir**.
+6. Por segurança, a autorização para instalar aplicativos desconhecidos pode ser desativada novamente.
+
+Instale somente APK gerado a partir deste projeto ou recebido de uma fonte confiável. O Android poderá exibir alertas adicionais para APKs de debug ou distribuídos fora da Play Store.
+
+### 17.4 Primeira configuração do aplicativo
+
+1. Conecte o celular à mesma rede Wi-Fi usada pelo ESP32.
+2. Abra o aplicativo **Alarme Setor**.
+3. Informe o IP mostrado no LCD do equipamento, por exemplo `192.168.1.50`.
+4. Informe usuário `admin` e senha `admin`, conforme a configuração atual do firmware.
+5. Salve e aguarde o carregamento do painel.
+
+Se o ESP32 estiver no modo de configuração Wi-Fi:
+
+1. Conecte o celular à rede `Alarme_Setor_ESP32`.
+2. Use no aplicativo o atalho para `http://192.168.4.1`.
+3. Após o ESP32 entrar na rede definitiva, atualize o endereço salvo no menu de conexão do aplicativo.
+
+Se o painel não abrir, verifique se o celular e o ESP32 estão na mesma rede, confirme o IP no LCD e desative temporariamente os dados móveis caso o Android esteja desviando o acesso da rede Wi-Fi local.
+
+### 17.5 Atualização ou reinstalação
+
+Para instalar uma versão nova sobre a anterior, o APK precisa usar a mesma assinatura e um `versionCode` superior. Caso o Android informe conflito de pacote ou assinatura, desinstale a versão anterior e instale a nova. A desinstalação apaga o IP e as credenciais salvos pelo aplicativo, que deverão ser informados novamente.
+
 ## 18. Segurança e limites conhecidos
 
 Pontos que precisam ser considerados em uma instalação real:
