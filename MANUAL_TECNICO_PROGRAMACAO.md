@@ -603,7 +603,15 @@ Depois da compilação, procure nestes caminhos:
 | Debug | `android-app/app/build/outputs/apk/debug/app-debug.apk` | Testes e instalação manual durante o desenvolvimento. |
 | Release | `android-app/app/build/outputs/apk/release/app-release.apk` | Distribuição, desde que esteja assinado corretamente. |
 
-Na cópia atual do workspace, nenhum APK está presente nessas pastas. Os diretórios `build/` são arquivos gerados e normalmente não são enviados ao GitHub. Portanto, baixar somente o código-fonte do repositório não garante que um APK pronto esteja incluído.
+O APK pronto para instalação é publicado na área **Releases** do GitHub:
+
+`https://github.com/rcsa7/Alarme_Setor_VsCode_ESP32_v1.6.4_App_08082026_Estavel/releases/tag/v1.6.4_080826`
+
+- Arquivo desta versão: `Alarme_Setor_Android_v1.0.0.apk`
+- Tamanho: 4.762.038 bytes
+- SHA-256: `24C7B9065DE5583913F67DFD3EBF4DE5159302EF53055C7D48AD4C8A3A66427A`
+
+Os diretórios `build/` são arquivos gerados e não são armazenados no histórico do código. Para baixar o instalador, use o arquivo anexado à Release, e não os pacotes automáticos **Source code**.
 
 Para gerar o APK de debug no Windows:
 
