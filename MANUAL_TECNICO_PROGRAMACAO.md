@@ -1,0 +1,695 @@
+# Manual Técnico de Programação - Alarme de Setor ESP32
+
+**Firmware documentado:** `v1.6.4_080826`  
+**Plataforma:** ESP32 Dev Module  
+**Framework:** Arduino  
+**Ambiente de desenvolvimento:** Visual Studio Code + PlatformIO  
+**Data desta documentação:** 09/08/2026
+
+## 1. Objetivo deste manual
+
+Este manual explica como o sistema foi programado e como suas partes trabalham em conjunto. O projeto possui três componentes principais:
+
+1. O firmware C++ executado no ESP32.
+2. O painel web armazenado no SPIFFS e servido pelo ESP32.
+3. O aplicativo Android que abre o painel em uma `WebView`.
+
+O documento é destinado à manutenção, diagnóstico e evolução do código. O manual de operação do equipamento continua separado em `MANUAL_FUNCIONAMENTO.md`.
+
+## 2. Visão geral da arquitetura
+
+```mermaid
+flowchart LR
+    S[Sensores e botões] -->|GPIO| F[Firmware C++ no ESP32]
+    F -->|GPIO e PWM| A[Relés e LEDs]
+    F -->|I2C| L[LCD 20x4]
+    F <-->|JSON no SPIFFS| P[Configurações persistentes]
+    F <-->|NTP via UDP| N[Servidor de horário]
+    F -->|HTTP porta 80| W[Painel HTML, CSS e JavaScript]
+    B[Navegador] <-->|HTTP e API REST| F
+    K[Aplicativo Android Kotlin] -->|WebView HTTP| W
+    O[PlatformIO ou navegador] -->|OTA| F
+```
+
+O ESP32 concentra a lógica de negócio. O painel web e o aplicativo Android são clientes: eles exibem os estados enviados pelo firmware e chamam suas rotas HTTP. Portanto, fechar o navegador ou o aplicativo não interrompe o alarme, a agenda ou a leitura dos sensores.
+
+## 3. Estrutura do projeto
+
+| Caminho | Responsabilidade |
+|---|---|
+| `platformio.ini` | Define placa, framework, velocidade serial, SPIFFS e dependências C++. |
+| `src/main.cpp` | Contém todo o firmware executado pelo ESP32. |
+| `data/index.html` | Painel de controle web principal. |
+| `data/diag.html` | Página web de diagnóstico e eventos. |
+| `android-app/` | Projeto Android nativo usado como cliente do painel. |
+| `README.md` | Instruções resumidas de compilação e uso do projeto. |
+| `MANUAL_FUNCIONAMENTO.md` | Manual de utilização do equipamento. |
+| `MANUAL_TECNICO_PROGRAMACAO.md` | Este manual técnico. |
+
+Os arquivos da pasta `data/` não são compilados dentro do firmware. Eles são enviados separadamente para a partição SPIFFS da placa.
+
+## 4. Linguagens e formatos usados
+
+### 4.1 C++ com framework Arduino
+
+Arquivo principal: `src/main.cpp`.
+
+C++ é a linguagem de programação do firmware. Ela controla GPIOs, relés, sensores, temporizadores, rede, servidor HTTP, LCD, persistência e regras do alarme. O framework Arduino fornece as funções conhecidas `setup()` e `loop()` e APIs como `pinMode()`, `digitalRead()`, `digitalWrite()` e `millis()`.
+
+Recursos de C++ usados no projeto:
+
+- constantes e macros para pinagem;
+- tipos inteiros, booleanos, caracteres e `String`;
+- vetores para setores e agendas;
+- estruturas (`struct`) para agrupar dados;
+- funções para dividir responsabilidades;
+- objetos de bibliotecas, como `WebServer`, `NTPClient` e `LiquidCrystal_I2C`;
+- funções lambda nos eventos do OTA;
+- referências, por exemplo `String&`, para alterar um valor recebido.
+
+### 4.2 HTML
+
+Arquivos: `data/index.html` e `data/diag.html`.
+
+HTML é uma linguagem de marcação, não uma linguagem de programação. Ele define a estrutura visual das páginas: títulos, botões, formulários, tabelas, campos de horário e áreas de status.
+
+### 4.3 CSS
+
+O CSS está dentro das tags `<style>` dos arquivos HTML. É uma linguagem de estilos usada para cores, tamanhos, posicionamento, responsividade e indicação visual dos estados normal, armado, violado e ativo.
+
+### 4.4 JavaScript
+
+O JavaScript está dentro das tags `<script>` das páginas. Ele é executado pelo navegador ou pela `WebView` Android e tem as seguintes funções:
+
+- consultar as APIs do ESP32 com `fetch()`;
+- atualizar o painel sem recarregar a página;
+- montar as tabelas de agenda;
+- coletar e enviar formulários;
+- enviar autenticação HTTP Basic;
+- guardar credenciais no `localStorage`;
+- aplicar ações rápidas à agenda.
+
+### 4.5 JSON
+
+JSON é um formato de troca e armazenamento de dados. O firmware o utiliza:
+
+- nas respostas das APIs;
+- no corpo de atualização da agenda;
+- no arquivo `/config.json` do SPIFFS;
+- no arquivo `/auth.json` do SPIFFS.
+
+JSON não executa lógica. Ele somente representa dados em pares de chave e valor, listas e objetos.
+
+### 4.6 Kotlin
+
+Arquivo principal: `android-app/app/src/main/java/br/com/rober/alarmesetor/MainActivity.kt`.
+
+Kotlin é a linguagem de programação do aplicativo Android. O aplicativo não repete a lógica do alarme: ele guarda endereço e credenciais e carrega o painel do ESP32 em uma `WebView`.
+
+### 4.7 XML Android
+
+Os arquivos XML em `android-app/app/src/main/res/` descrevem telas, textos, cores, temas, menus e ícones. O `AndroidManifest.xml` declara a atividade principal, a permissão de internet e a autorização de tráfego HTTP local sem TLS.
+
+### 4.8 Kotlin DSL/Gradle e INI
+
+- Os arquivos `*.gradle.kts` usam Kotlin DSL para configurar a compilação Android e suas dependências.
+- `platformio.ini` usa o formato INI para configurar a compilação e o upload do ESP32.
+
+Esses arquivos configuram ferramentas; eles não fazem parte da lógica executada continuamente pelo alarme.
+
+## 5. Plataforma e bibliotecas do firmware
+
+### 5.1 Configuração do PlatformIO
+
+O ambiente `esp32dev` possui:
+
+| Item | Valor |
+|---|---|
+| Plataforma | `espressif32` |
+| Placa | `esp32dev` |
+| Framework | `arduino` |
+| Monitor serial | 115200 bit/s |
+| Upload | 921600 bit/s |
+| Sistema de arquivos | SPIFFS |
+| Nível de debug do core | 0 |
+
+A plataforma `espressif32` não está fixada em uma versão no arquivo atual. A versão efetiva depende da instalação/resolução feita pelo PlatformIO.
+
+### 5.2 Dependências externas declaradas
+
+| Biblioteca | Versão | Uso |
+|---|---:|---|
+| WiFiManager | `^2.0.17` | Conexão Wi-Fi e portal de configuração em modo AP. |
+| NTPClient | `^3.2.1` | Obtenção da hora pela rede. |
+| ArduinoJson | `^6.21.5` | Leitura e geração de JSON. |
+| LiquidCrystal_I2C | `^1.1.4` | Controle do display LCD 20x4 via I2C. |
+
+O símbolo `^` permite atualizações compatíveis dentro da mesma versão principal.
+
+### 5.3 Bibliotecas fornecidas pelo framework/core ESP32
+
+| Biblioteca | Uso no projeto |
+|---|---|
+| `Arduino.h` | API básica Arduino, GPIO, tempo e tipos. |
+| `WiFi.h` | Conexão do ESP32 à rede sem fio. |
+| `ESPmDNS.h` | Nome local `alarmeesp` e anúncio do serviço HTTP. |
+| `WiFiUdp.h` | Transporte UDP utilizado pelo NTP. |
+| `ArduinoOTA.h` | Atualização OTA pela rede local. |
+| `WebServer.h` | Servidor HTTP e roteamento das APIs. |
+| `DNSServer.h` | Suporte usado pelo portal do WiFiManager. |
+| `Ticker.h` | Pisca o LED durante conexão/configuração Wi-Fi. |
+| `SPIFFS.h` | Sistema de arquivos flash. |
+| `HTTPUpdateServer.h` | Página de atualização OTA em `/update`. |
+| `Wire.h` | Comunicação I2C com o LCD. |
+| `esp_system.h` | Motivo de reset e gerador aleatório do ESP32. |
+| `time.h` | Conversão do epoch NTP em dia da semana e do mês. |
+
+## 6. Bibliotecas e configuração Android
+
+O aplicativo usa Android Gradle Plugin `8.7.3`, Kotlin `1.9.24`, Java/JVM 17, `compileSdk 35`, `targetSdk 35` e `minSdk 26`.
+
+| Dependência | Versão | Uso |
+|---|---:|---|
+| AndroidX Core KTX | `1.15.0` | APIs Android com extensões Kotlin. |
+| AppCompat | `1.7.0` | Compatibilidade da atividade e dos componentes. |
+| Material Components | `1.12.0` | Barra de ferramentas e interface Material. |
+| AndroidX WebKit | `1.12.1` | Suporte à `WebView`. |
+
+## 7. Pinagem e níveis elétricos lógicos
+
+| GPIO | Direção | Função | Estado ativo |
+|---:|---|---|---|
+| 2 | Saída | LED interno/status Wi-Fi | Conforme rotina de status |
+| 4 | Saída | Relé de pulso/teste | `HIGH` |
+| 25 | Saída | Relé do alarme/buzina | `HIGH` |
+| 32 | Entrada pull-up | Sensor do setor 1 | `LOW` |
+| 33 | Entrada pull-up | Sensor do setor 2 | `LOW` |
+| 27 | Entrada pull-up | Sensor do setor 3 | `LOW` |
+| 13 | Entrada pull-up | Sensor do setor 4 | `LOW` |
+| 16 | Entrada pull-up | Sensor do setor 5 | `LOW` |
+| 17 | Entrada pull-up | Sensor do setor 6 | `LOW` |
+| 5 | Entrada pull-up | Botão físico ACK | `LOW` |
+| 14 | Entrada pull-up | Botão de reset Wi-Fi | `LOW` por 8 segundos |
+| 18 | Saída | LED de sistema armado | `HIGH` |
+| 19 | PWM | Vermelho do LED RGB ânodo comum | PWM invertido |
+| 23 | PWM | Verde do LED RGB ânodo comum | PWM invertido |
+| 26 | PWM | Azul do LED RGB ânodo comum | PWM invertido |
+| 21 | I2C | SDA do LCD | Barramento I2C |
+| 22 | I2C | SCL do LCD | Barramento I2C |
+
+As entradas usam `INPUT_PULLUP`. Em repouso, o ESP32 lê `HIGH`; quando um contato fecha para GND, lê `LOW`. Os relés foram programados com lógica direta: `HIGH` aciona e `LOW` desliga.
+
+O LED RGB é de ânodo comum, portanto seu PWM é invertido: nível visual 255 é escrito como duty cycle 0, e nível visual 0 como duty cycle 255.
+
+## 8. Estruturas de dados e estados principais
+
+### 8.1 Agenda
+
+```cpp
+struct ScheduleSlot {
+    bool enabled;
+    char arm[9];
+    char disarm[9];
+};
+```
+
+Cada janela informa se está habilitada e guarda horários no formato `HH:MM:SS`. Existem:
+
+- 7 dias na agenda semanal;
+- 31 dias na agenda mensal;
+- até 3 janelas por dia;
+- uma lista temporária com as janelas ativas do dia atual.
+
+### 8.2 Registro de eventos
+
+```cpp
+struct EventLogEntry {
+    unsigned long uptimeMs;
+    char timeText[10];
+    char message[96];
+};
+```
+
+O log é um buffer circular em RAM com capacidade para 40 eventos. Ao atingir o limite, os registros mais antigos são substituídos. Ele não é persistido após reinício.
+
+### 8.3 Estados do alarme
+
+| Variável | Significado |
+|---|---|
+| `alarmSystemArmed` | O sistema está autorizado a disparar. |
+| `alarmTriggered` | O latch do alarme foi acionado. |
+| `pulseActive` | O relé GPIO4 está em um pulso temporizado. |
+| `alarmTestActive` | O teste de 2 segundos do relé GPIO25 está ativo. |
+| `violatedSector` | Primeiro setor considerado no disparo atual. |
+| `sectorViolated[]` | Memória dos setores que violaram durante o disparo. |
+| `waitSensorsNormalizationAfterAck` | Bloqueia novo disparo até todos os sensores normalizarem. |
+| `scheduleStateInitialized` | Indica que o estado inicial já foi sincronizado com a agenda. |
+
+## 9. Organização dos métodos do firmware
+
+### 9.1 Diagnóstico e eventos
+
+| Método | Responsabilidade |
+|---|---|
+| `getResetReasonText()` | Converte o motivo de reset do ESP32 em texto. |
+| `addEventLog()` | Insere evento no buffer circular e no monitor serial. |
+| `handleDiagAPI()` | Gera diagnóstico de memória, rede, reset, agenda e sensores. |
+| `handleEventsAPI()` | Entrega os eventos em JSON. |
+| `handleDiagPage()` | Serve `diag.html` ou uma página de emergência. |
+
+### 9.2 LED RGB e indicação local
+
+| Método | Responsabilidade |
+|---|---|
+| `writeRgbCommonAnodeLevels()` | Converte brilho lógico em PWM invertido. |
+| `writeRgbCommonAnode()` | Liga ou desliga cada cor em intensidade total. |
+| `updateRgbIndicator()` | Escolhe cor e pisca conforme a prioridade de estados. |
+| `tick()` | Alterna o LED interno durante a configuração Wi-Fi. |
+
+Prioridade do RGB, da maior para a menor:
+
+1. Alarme disparado: vermelho piscando.
+2. Pulso GPIO4: verde piscando.
+3. Teste do relé de alarme: violeta piscando.
+4. Sistema armado: azul fixo.
+5. Sistema desarmado: amarelo fixo.
+
+### 9.3 Wi-Fi e credenciais
+
+| Método | Responsabilidade |
+|---|---|
+| `configModeCallback()` | Registra a entrada no portal Wi-Fi e atualiza LED/LCD. |
+| `saveConfigCallback()` | Marca a configuração para persistência. |
+| `generateRandomSecret()` | Cria uma senha aleatória com `esp_random()`. |
+| `ensureCredentialNotEmpty()` | Preenche uma credencial vazia. |
+| `saveAuthConfig()` | Grava `/auth.json`. |
+| `loadAuthConfig()` | Carrega credenciais e aplica as regras atuais. |
+| `requireControlAuth()` | Exige autenticação HTTP Basic nas ações críticas. |
+
+Na versão documentada, painel e OTA web são forçados para `admin/admin`. A senha do OTA LAN é gerada quando não existe e persistida em `/auth.json`.
+
+### 9.4 Validação e agenda
+
+| Método | Responsabilidade |
+|---|---|
+| `sanitizeConfigValues()` | Limita durações a intervalos seguros definidos no código. |
+| `parseTimeToSeconds()` | Converte `HH:MM` ou `HH:MM:SS` em segundos do dia. |
+| `normalizeTimeString()` | Limpa o horário, acrescenta segundos e valida. |
+| `setScheduleSlotDefault()` | Inicializa uma janela. |
+| `setDayScheduleDefault()` | Inicializa as três janelas de um dia. |
+| `initDefaultSchedules()` | Cria agenda semanal padrão e mensal desabilitada. |
+| `sanitizeDaySchedule()` | Corrige horários inválidos de um dia. |
+| `sanitizeSchedules()` | Valida toda a agenda. |
+| `isInsideArmedWindow()` | Testa se um horário pertence a uma janela. |
+| `dayHasEnabledSlots()` | Verifica se o dia possui alguma janela habilitada. |
+| `copyDayToActiveSchedule()` | Copia as janelas habilitadas para a agenda ativa. |
+| `setActiveWindowSummary()` | Escolhe os horários apresentados no painel/LCD. |
+| `getCurrentDateParts()` | Obtém dia da semana e dia do mês pelo epoch NTP. |
+| `selectActiveSchedule()` | Aplica prioridade mensal, semanal e fallback. |
+| `isInsideAnyArmedWindow()` | Testa as até três janelas ativas. |
+
+Uma janela comum, por exemplo 08:00 a 18:00, usa a condição `agora >= início && agora < fim`. Uma janela que atravessa a meia-noite, por exemplo 22:00 a 06:00, usa `agora >= 22:00 || agora < 06:00`. Horários iguais representam janela desabilitada na prática.
+
+### 9.5 Sensores e violações
+
+| Método | Responsabilidade |
+|---|---|
+| `gpioBySector()` | Traduz setor 1..6 para seu GPIO. |
+| `isAnySectorSensorActive()` | Verifica se algum sensor está em `LOW`. |
+| `clearViolationState()` | Limpa a memória do disparo anterior. |
+| `registerSectorViolation()` | Registra setor e instante da primeira violação. |
+| `getViolatedCount()` | Conta setores violados no ciclo atual. |
+| `allThreeSimultaneous()` | Compara o instante dos setores 1, 2 e 3. |
+| `getViolationOrderText()` | Ordena setores pelo instante de violação. |
+
+Os dois últimos métodos existem no código atual, mas não são chamados pelas rotas nem pelo ciclo principal.
+
+### 9.6 LCD
+
+| Método | Responsabilidade |
+|---|---|
+| `lcdPrintLine()` | Escreve uma linha com no máximo 20 caracteres e limpa o restante. |
+| `showTemporaryLcdLine3()` | Mostra uma mensagem temporária na quarta linha. |
+| `requestLcdBacklight()` | Mantém o backlight ligado por uma duração. |
+| `applyLcdBacklightPolicy()` | Liga o backlight em eventos e o desliga fora deles. |
+| `updateLcdStatus()` | Exibe versão, IP, hora e estado/violação. |
+
+### 9.7 Persistência
+
+| Método | Responsabilidade |
+|---|---|
+| `loadConfig()` | Lê `/config.json`, inclusive formatos antigos de agenda. |
+| `saveConfig()` | Grava parâmetros e agendas quando `shouldSaveConfig` está ativo. |
+
+O suporte ao formato antigo permite carregar um dia com apenas `enabled`, `arm_time` e `disarm_time`. O formato atual usa o vetor `windows` com até três itens.
+
+### 9.8 Controle do alarme
+
+| Método | Responsabilidade |
+|---|---|
+| `performAlarmAcknowledge()` | Silencia o relé, limpa o latch e trata sensores ainda ativos. |
+| `handleManualPulse()` | Inicia pulso GPIO4 e arma o sistema. |
+| `handleSectorTest()` | Lê um setor sob demanda sem disparar o alarme. |
+| `handleManualAlarmTest()` | Aciona GPIO25 por 2 segundos, se não houver alarme. |
+| `handleAlarmAcknowledge()` | Expõe o reconhecimento pela API autenticada. |
+
+Após o ACK, se algum sensor continuar em `LOW`, o sistema permanece armado, mas não dispara novamente. O bloqueio só é removido quando todos retornam a `HIGH`.
+
+### 9.9 Servidor HTTP
+
+| Método | Responsabilidade |
+|---|---|
+| `setNoCacheHeaders()` | Impede cache das páginas e respostas dinâmicas. |
+| `sendSpiffsFile()` | Transmite um arquivo do SPIFFS. |
+| `handleStatusAPI()` | Entrega estados atuais em JSON. |
+| `handleConfigAPI()` | Entrega parâmetros e agendas em JSON. |
+| `handleScheduleUpdateAPI()` | Valida e salva a agenda recebida. |
+| `handleConfigUpdate()` | Valida limites e salva parâmetros básicos. |
+| `handleRoot()` | Serve `index.html` ou uma página de emergência. |
+
+As páginas de emergência incorporadas ao C++ permitem diagnosticar um upload SPIFFS ausente. Elas não substituem o painel completo.
+
+## 10. Inicialização em `setup()`
+
+A função `setup()` roda uma única vez após ligar ou reiniciar o ESP32:
+
+1. Inicia a serial em 115200 bit/s e registra o motivo do boot.
+2. Inicia I2C e LCD 20x4 no endereço `0x27`.
+3. Configura sensores e botões como `INPUT_PULLUP`.
+4. Configura relés e LEDs como saídas e os coloca em estado seguro.
+5. Configura três canais PWM de 5 kHz e 8 bits para o RGB.
+6. Monta o SPIFFS; se necessário, tenta formatar e reiniciar.
+7. Inicializa agendas padrão e carrega `/config.json` e `/auth.json`.
+8. Tenta conectar ao Wi-Fi com WiFiManager.
+9. Se não houver rede salva, disponibiliza o AP `Alarme_Setor_ESP32`.
+10. Durante o portal, continua avisando no LCD se algum sensor estiver ativo.
+11. Reinicia após 120 segundos sem conseguir conexão.
+12. Inicia mDNS, OTA LAN, NTP, OTA web e servidor HTTP.
+13. Registra as rotas, inicia o servidor e atualiza LCD/RGB.
+
+A espera pela conexão Wi-Fi é bloqueante durante o boot, mas chama `wifiManager.process()` e verifica sensores. A lógica normal do alarme só começa após a conexão.
+
+## 11. Ciclo principal em `loop()`
+
+Após a inicialização, `loop()` roda repetidamente e coordena o sistema:
+
+```mermaid
+flowchart TD
+    A[Início do loop] --> B[Atender OTA e cliente HTTP]
+    B --> C[Verificar botão reset Wi-Fi]
+    C --> D[Aplicar debounce e ACK físico]
+    D --> E[Atualizar LED armado]
+    E --> F[Encerrar teste temporizado]
+    F --> G[Normalizar sensores após ACK]
+    G --> H[Detectar e memorizar violações]
+    H --> I[Alternar relé do alarme ou aplicar timeout]
+    I --> J{Passou 1 segundo?}
+    J -->|Sim| K[Salvar, atualizar NTP, agenda e LCD]
+    K --> L[Tratar entrada/saída da janela e pulso]
+    J -->|Não| M[Atualizar RGB]
+    L --> M
+    M --> A
+```
+
+O funcionamento normal usa temporização cooperativa com `millis()`. Assim, o processador não fica parado esperando um relé terminar. O pulso, a intermitência, o teste e o backlight guardam o instante inicial e são encerrados em passagens posteriores do `loop()`.
+
+Exceções bloqueantes explícitas:
+
+- espera de conexão Wi-Fi no `setup()`;
+- `delay(10)` dentro dessa espera;
+- `delay(300)` antes de reiniciar após o reset físico do Wi-Fi.
+
+## 12. Máquina de estados do alarme
+
+```mermaid
+stateDiagram-v2
+    [*] --> Desarmado
+    Desarmado --> Armado: entra na janela ou pulso manual
+    Armado --> Disparado: sensor em LOW
+    Disparado --> AguardandoNormalizacao: ACK com sensor ativo
+    Disparado --> Armado: ACK com sensores normais
+    Disparado --> Armado: timeout automático
+    AguardandoNormalizacao --> Armado: todos os sensores em HIGH
+    Armado --> Desarmado: sai da janela agendada
+    AguardandoNormalizacao --> Desarmado: sai da janela agendada
+```
+
+Quando ocorre um disparo, `alarmTriggered` funciona como latch: mesmo que o sensor volte ao normal, o alarme continua seu ciclo até ACK ou timeout. O relé GPIO25 alterna entre ligado e desligado usando `cycle_on` e `cycle_off`.
+
+Limites aplicados pelo firmware:
+
+| Parâmetro | Mínimo | Máximo | Padrão |
+|---|---:|---:|---:|
+| Pulso GPIO4 | 1 s | 60 s | 5 s |
+| Relé ligado no ciclo | 100 ms | 5000 ms | 500 ms |
+| Relé desligado no ciclo | 100 ms | 5000 ms | 500 ms |
+| Timeout do alarme | 10 s | 3600 s | 120 s |
+| Teste manual GPIO25 | fixo | fixo | 2 s |
+
+## 13. Funcionamento da agenda
+
+A agenda é recalculada uma vez por segundo após atualização do NTP.
+
+Ordem de prioridade para o dia atual:
+
+1. Agenda mensal, quando o dia 1..31 possui alguma janela habilitada.
+2. Agenda semanal, quando o dia da semana possui alguma janela habilitada.
+3. Horários globais `armTime` e `disarmTime` como fallback.
+
+Ao iniciar, o firmware sincroniza `alarmSystemArmed` com a agenda sem gerar pulso no GPIO4. Depois disso:
+
+- ao entrar em uma janela, gera pulso no GPIO4 e arma;
+- ao sair de uma janela, desarma, limpa o alarme e gera outro pulso;
+- enquanto permanece dentro ou fora da janela, não repete o pulso;
+- o pulso manual também arma o sistema imediatamente.
+
+O offset NTP está fixo em UTC-3 (`BRAZIL_UTC_OFFSET_SECONDS`). O código não aplica automaticamente horário de verão nem configuração de fuso pelo painel.
+
+## 14. Persistência no SPIFFS
+
+### 14.1 `/config.json`
+
+Armazena:
+
+- horários globais de armar e desarmar;
+- duração do pulso;
+- tempos ligado e desligado do ciclo do alarme;
+- timeout;
+- 7 dias da agenda semanal;
+- 31 dias da agenda mensal;
+- até 3 janelas em cada dia.
+
+### 14.2 `/auth.json`
+
+Armazena:
+
+- usuário e senha do painel/REST;
+- usuário e senha do OTA web;
+- senha do OTA LAN.
+
+### 14.3 Arquivos web
+
+`/index.html` e `/diag.html` também ficam no SPIFFS, mas são enviados a partir da pasta `data/` durante `uploadfs`.
+
+## 15. API HTTP do ESP32
+
+O servidor roda na porta 80.
+
+| Método e rota | Autenticação | Função |
+|---|---|---|
+| `GET /` | Não | Serve o painel principal. |
+| `GET /diag` | Não | Serve a página de diagnóstico. |
+| `GET /api/status` | Não | Retorna hora, alarme, sensores, relés e agenda ativa. |
+| `GET /api/config` | Não | Retorna parâmetros, versão e agendas. |
+| `GET /api/diag` | Não | Retorna diagnóstico técnico. |
+| `GET /api/events` | Não | Retorna até 40 eventos em RAM. |
+| `GET /api/pulse` | Basic | Aciona o pulso GPIO4 e arma. |
+| `GET /api/test-sector?sector=1` | Basic | Testa um setor de 1 a 6. |
+| `GET /api/alarm-test` | Basic | Testa o relé GPIO25 por 2 segundos. |
+| `GET /api/ack` | Basic | Reconhece e silencia o alarme. |
+| `POST /api/config/update` | Basic | Salva parâmetros em formulário URL encoded. |
+| `POST /api/schedule` | Basic | Salva agenda em JSON. |
+| `GET/POST /update` | Basic | Interface de atualização OTA web. |
+
+Exemplo resumido de `/api/status`:
+
+```json
+{
+  "current_time": "22:15:00",
+  "alarm_triggered": false,
+  "pulse_relay": false,
+  "alarm_armed": true,
+  "reed1_active": false,
+  "sector1_violated": false,
+  "violated_sector": 0,
+  "active_arm_time": "22:00:00",
+  "active_disarm_time": "06:00:00",
+  "schedule_source": "weekly"
+}
+```
+
+Resultados HTTP relevantes:
+
+- `200`: ação realizada ou consulta atendida;
+- `303`: configuração salva e redirecionada;
+- `400`: parâmetro, horário ou JSON inválido;
+- `401`: autenticação necessária/incorreta;
+- `405`: método HTTP não permitido;
+- `409`: ação conflita com um estado já ativo;
+- `500`: erro interno, como setor sem GPIO correspondente.
+
+## 16. Painel web
+
+### 16.1 Fluxo de atualização
+
+Ao abrir `index.html`, o JavaScript:
+
+1. Consulta `/api/config` e monta formulários e tabelas.
+2. Consulta `/api/status` e desenha os estados.
+3. Repete `/api/status` a cada 2,5 segundos quando a página está visível.
+4. Envia ações críticas com o cabeçalho `Authorization: Basic ...`.
+5. Atualiza a interface após cada ação.
+
+A página de diagnóstico consulta `/api/diag` e `/api/events` a cada 3 segundos quando está visível.
+
+### 16.2 Métodos JavaScript principais
+
+| Grupo | Métodos | Função |
+|---|---|---|
+| Credenciais | `readStoredCredential`, `getControlCredentials`, `toBasicHeader`, `ensureCredentials` | Obtêm e preparam autenticação. |
+| Ações | `apiControl`, `apiTestSector` | Chamam ações do firmware. |
+| Exibição | `setPill`, `safeTime`, `updateStatus` | Atualizam indicadores e sensores. |
+| Agenda | `normalizeWindowItem`, `normalizeDaySchedule`, `scheduleWindowInputs`, `scheduleRow`, `drawSchedules`, `collectSchedules` | Convertem agenda entre JSON e formulário. |
+| Atalhos | `getQuickTimes`, `applyWeeklyIndexes`, `applyMonthlyAll` | Aplicam horários em lote. |
+| Inicialização | `loadConfig` | Carrega configuração e versão. |
+
+## 17. Aplicativo Android
+
+O aplicativo possui uma única atividade, `MainActivity`.
+
+Fluxo:
+
+1. Lê host, usuário e senha de `SharedPreferences`.
+2. Se não houver host, abre o diálogo de conexão.
+3. Normaliza o host, acrescentando `http://` quando necessário.
+4. Abre a raiz do painel com usuário e senha na query string.
+5. O JavaScript guarda esses valores em `localStorage`.
+6. Quando a `WebView` recebe desafio HTTP Basic, `onReceivedHttpAuthRequest()` fornece as mesmas credenciais.
+7. A barra mostra progresso e o app informa falhas da página principal.
+
+O atalho de AP preenche `http://192.168.4.1`, endereço padrão do portal local do ESP32.
+
+Métodos Kotlin principais:
+
+| Método | Função |
+|---|---|
+| `onCreate()` | Inicializa tela, menu, `WebView`, autenticação e primeira carga. |
+| `onBackPressed()` | Volta no histórico web antes de fechar o app. |
+| `loadConfiguredPanel()` | Monta a URL final e carrega o painel. |
+| `showError()` | Exibe falha de conexão. |
+| `showConnectionDialog()` | Edita e valida host e credenciais. |
+| `normalizeHost()` | Garante o protocolo HTTP/HTTPS. |
+| `readConfig()` | Lê `SharedPreferences`. |
+| `saveConfig()` | Salva `SharedPreferences`. |
+
+## 18. Segurança e limites conhecidos
+
+Pontos que precisam ser considerados em uma instalação real:
+
+- painel e OTA web usam credenciais fixas `admin/admin`;
+- HTTP Basic apenas codifica, mas não criptografa credenciais;
+- o tráfego local usa HTTP sem TLS;
+- o app envia credenciais na URL na primeira carga;
+- o JavaScript armazena credenciais no `localStorage`;
+- APIs de status, configuração, diagnóstico e eventos não exigem autenticação;
+- a senha do OTA LAN é impressa no monitor serial durante o boot;
+- o aplicativo guarda senha em `SharedPreferences` comum;
+- o portal AP usa a senha fixa `password`;
+- SPIFFS é formatado automaticamente se a montagem inicial falhar;
+- o firmware depende de Wi-Fi para terminar o boot e obter a hora.
+
+Por isso, o equipamento deve operar em rede local confiável e isolada. Para maior proteção, recomenda-se trocar credenciais fixas por configuração individual, proteger também as rotas de leitura, evitar credenciais na URL e usar uma camada de rede segura.
+
+## 19. Compilação, upload e monitoramento
+
+Na raiz do projeto, usando o terminal do PlatformIO:
+
+```powershell
+pio run
+```
+
+Compila o firmware e suas bibliotecas.
+
+```powershell
+pio run --target uploadfs
+```
+
+Envia `data/index.html` e `data/diag.html` ao SPIFFS. Deve ser feito quando essas páginas mudarem.
+
+```powershell
+pio run --target upload
+```
+
+Envia o firmware compilado ao ESP32.
+
+```powershell
+pio device monitor --baud 115200
+```
+
+Abre o monitor serial. O workspace também possui as tarefas `PIO: Upload FS (SPIFFS)`, `PIO: Upload Firmware` e `PIO: Upload Completo (FS + FW)`.
+
+Para compilar o APK de debug no Windows:
+
+```powershell
+cd android-app
+.\gradlew.bat assembleDebug
+```
+
+Saída esperada: `android-app/app/build/outputs/apk/debug/app-debug.apk`.
+
+## 20. Procedimento recomendado para alterar o código
+
+1. Identifique se a mudança pertence ao firmware, painel ou app Android.
+2. Preserve a regra elétrica: sensores ativos em `LOW`, relés ativos em `HIGH` e RGB invertido.
+3. Evite `delay()` no `loop()`; prefira guardar tempos e comparar `millis()`.
+4. Ao criar estado novo, defina como ele termina, é resetado e aparece no diagnóstico.
+5. Ao alterar configuração, atualize carregamento, validação, salvamento e API.
+6. Ao alterar resposta JSON, ajuste o JavaScript que a consome.
+7. Ao alterar `data/*.html`, execute `uploadfs`; compilar somente o firmware não atualiza o painel.
+8. Teste boot, perda de rede, sensores, ACK, timeout, mudança de agenda, OTA e reinício.
+9. Observe o monitor serial e `/diag` para confirmar memória, horário e eventos.
+10. Atualize este manual e o manual de funcionamento quando o comportamento mudar.
+
+## 21. Roteiro mínimo de testes técnicos
+
+| Teste | Resultado esperado |
+|---|---|
+| Boot com Wi-Fi salvo | Conecta, mostra IP, inicia NTP, HTTP e OTA. |
+| Boot sem Wi-Fi salvo | Abre AP e portal; reinicia após timeout sem conexão. |
+| Cada sensor desarmado | Status muda, mas o relé de alarme não dispara. |
+| Cada sensor armado | Latch ativa, setor é memorizado e GPIO25 alterna. |
+| ACK com sensor normal | Silencia e permite um novo disparo. |
+| ACK com sensor ativo | Silencia e espera todos normalizarem. |
+| Timeout | Silencia automaticamente mantendo o sistema armado. |
+| Entrada na agenda | Arma e gera um único pulso GPIO4. |
+| Saída da agenda | Desarma, limpa estados e gera um único pulso. |
+| Janela 22:00-06:00 | Permanece ativa através da meia-noite. |
+| Regra mensal e semanal juntas | A mensal prevalece no dia correspondente. |
+| Upload somente do firmware | Lógica muda; páginas SPIFFS permanecem antigas. |
+| Upload FS | As páginas novas aparecem após recarregar sem cache. |
+| Teste GPIO25 durante alarme | API responde conflito e não interfere no alarme. |
+| Botão Wi-Fi por 8 s | Apaga rede salva e reinicia. |
+
+## 22. Resumo do projeto
+
+O sistema foi montado em camadas simples:
+
+- C++/Arduino executa toda a automação e proteção no ESP32;
+- SPIFFS guarda configurações, credenciais e páginas;
+- HTTP/JSON forma o contrato entre firmware e interfaces;
+- HTML/CSS apresentam o painel;
+- JavaScript consulta e comanda o ESP32;
+- Kotlin/XML empacotam o painel como aplicativo Android;
+- PlatformIO e Gradle constroem os dois produtos.
+
+A principal característica da implementação é o uso de estados e temporizadores cooperativos no `loop()`. Isso permite que relés, sensores, agenda, servidor web, OTA, LCD e LEDs funcionem de forma coordenada sem depender de várias tarefas explícitas.
