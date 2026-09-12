@@ -1,10 +1,10 @@
 # Manual Técnico de Programação - Alarme de Setor ESP32
 
-**Firmware documentado:** `v1.6.4_080826`  
+**Firmware documentado:** `v1.6.7_120926`  
 **Plataforma:** ESP32 Dev Module  
 **Framework:** Arduino  
 **Ambiente de desenvolvimento:** Visual Studio Code + PlatformIO  
-**Data desta documentação:** 09/08/2026
+**Data desta documentação:** 12/09/2026
 
 ## 1. Objetivo deste manual
 
@@ -180,22 +180,17 @@ O aplicativo usa Android Gradle Plugin `8.7.3`, Kotlin `1.9.24`, Java/JVM 17, `c
 | GPIO | Direção | Função | Estado ativo |
 |---:|---|---|---|
 | 2 | Saída | LED interno/status Wi-Fi | Conforme rotina de status |
-| 4 | Saída | Relé de pulso/teste | `HIGH` |
-| 25 | Saída | Relé do alarme/buzina | `HIGH` |
-| 32 | Entrada pull-up | Sensor do setor 1 | `LOW` |
-| 33 | Entrada pull-up | Sensor do setor 2 | `LOW` |
-| 27 | Entrada pull-up | Sensor do setor 3 | `LOW` |
-| 13 | Entrada pull-up | Sensor do setor 4 | `LOW` |
-| 16 | Entrada pull-up | Sensor do setor 5 | `LOW` |
-| 17 | Entrada pull-up | Sensor do setor 6 | `LOW` |
+| 27 | Saída | Relé de pulso/teste | `HIGH` |
+| 14 | Saída | Relé do alarme/buzina | `HIGH` |
+| 19 | Entrada pull-up | Sensor do setor 1 | `LOW` |
+| 18 | Entrada pull-up | Sensor do setor 2 | `LOW` |
 | 5 | Entrada pull-up | Botão físico ACK | `LOW` |
-| 14 | Entrada pull-up | Botão de reset Wi-Fi | `LOW` por 8 segundos |
-| 18 | Saída | LED de sistema armado | `HIGH` |
-| 19 | PWM | Vermelho do LED RGB ânodo comum | PWM invertido |
-| 23 | PWM | Verde do LED RGB ânodo comum | PWM invertido |
-| 26 | PWM | Azul do LED RGB ânodo comum | PWM invertido |
+| 17 | Entrada pull-up | Botão de reset Wi-Fi | `LOW` por 8 segundos |
+| 32 | PWM | Vermelho do LED RGB ânodo comum | PWM invertido |
+| 33 | PWM | Verde do LED RGB ânodo comum | PWM invertido |
+| 16 | PWM | Azul do LED RGB ânodo comum | PWM invertido |
 | 21 | I2C | SDA do LCD | Barramento I2C |
-| 22 | I2C | SCL do LCD | Barramento I2C |
+| 23 | I2C | SCL do LCD | Barramento I2C |
 
 As entradas usam `INPUT_PULLUP`. Em repouso, o ESP32 lê `HIGH`; quando um contato fecha para GND, lê `LOW`. Os relés foram programados com lógica direta: `HIGH` aciona e `LOW` desliga.
 
@@ -238,8 +233,10 @@ O log é um buffer circular em RAM com capacidade para 40 eventos. Ao atingir o 
 |---|---|
 | `alarmSystemArmed` | O sistema está autorizado a disparar. |
 | `alarmTriggered` | O latch do alarme foi acionado. |
-| `pulseActive` | O relé GPIO4 está em um pulso temporizado. |
-| `alarmTestActive` | O teste de 2 segundos do relé GPIO25 está ativo. |
+| `pulseActive` | O relé GPIO27 está em um pulso temporizado. |
+| `alarmTestActive` | O teste de 2 segundos do relé GPIO14 está ativo. |
+| `relay12ScheduledActive` | O relé GPIO12 está dentro de uma janela semanal habilitada. |
+| `relay13ScheduledActive` | O relé GPIO13 está dentro de uma janela semanal habilitada. |
 | `violatedSector` | Primeiro setor considerado no disparo atual. |
 | `sectorViolated[]` | Memória dos setores que violaram durante o disparo. |
 | `waitSensorsNormalizationAfterAck` | Bloqueia novo disparo até todos os sensores normalizarem. |
@@ -268,11 +265,15 @@ O log é um buffer circular em RAM com capacidade para 40 eventos. Ao atingir o 
 
 Prioridade do RGB, da maior para a menor:
 
-1. Alarme disparado: vermelho piscando.
-2. Pulso GPIO4: verde piscando.
-3. Teste do relé de alarme: violeta piscando.
-4. Sistema armado: azul fixo.
-5. Sistema desarmado: amarelo fixo.
+| Prioridade | Estado | Cor | Comportamento |
+| ---: | --- | --- | --- |
+| 1 | Alarme disparado | Vermelho | Pisca a cada 400 ms |
+| 2 | Pulso GPIO27 ativo | Verde | Pisca a cada 400 ms |
+| 3 | Teste do relé GPIO14 | Violeta | Pisca a cada 400 ms |
+| 4 | Sistema armado | Azul | Fixo |
+| 5 | Sistema desarmado | Amarelo | Fixo |
+
+A conversão para o hardware usa PWM invertido porque o LED é de ânodo comum. A mistura vermelho + azul gera violeta; a mistura vermelho + verde gera amarelo.
 
 ### 9.3 Wi-Fi e credenciais
 
@@ -314,12 +315,11 @@ Uma janela comum, por exemplo 08:00 a 18:00, usa a condição `agora >= início 
 
 | Método | Responsabilidade |
 |---|---|
-| `gpioBySector()` | Traduz setor 1..6 para seu GPIO. |
+| `gpioBySector()` | Traduz setor 1..2 para seu GPIO. |
 | `isAnySectorSensorActive()` | Verifica se algum sensor está em `LOW`. |
 | `clearViolationState()` | Limpa a memória do disparo anterior. |
 | `registerSectorViolation()` | Registra setor e instante da primeira violação. |
 | `getViolatedCount()` | Conta setores violados no ciclo atual. |
-| `allThreeSimultaneous()` | Compara o instante dos setores 1, 2 e 3. |
 | `getViolationOrderText()` | Ordena setores pelo instante de violação. |
 
 Os dois últimos métodos existem no código atual, mas não são chamados pelas rotas nem pelo ciclo principal.
@@ -348,9 +348,9 @@ O suporte ao formato antigo permite carregar um dia com apenas `enabled`, `arm_t
 | Método | Responsabilidade |
 |---|---|
 | `performAlarmAcknowledge()` | Silencia o relé, limpa o latch e trata sensores ainda ativos. |
-| `handleManualPulse()` | Inicia pulso GPIO4 e arma o sistema. |
+| `handleManualPulse()` | Inicia pulso GPIO27 sem alterar o estado armado. |
 | `handleSectorTest()` | Lê um setor sob demanda sem disparar o alarme. |
-| `handleManualAlarmTest()` | Aciona GPIO25 por 2 segundos, se não houver alarme. |
+| `handleManualAlarmTest()` | Aciona GPIO14 por 2 segundos, se não houver alarme. |
 | `handleAlarmAcknowledge()` | Expõe o reconhecimento pela API autenticada. |
 
 Após o ACK, se algum sensor continuar em `LOW`, o sistema permanece armado, mas não dispara novamente. O bloqueio só é removido quando todos retornam a `HIGH`.
@@ -434,17 +434,17 @@ stateDiagram-v2
     AguardandoNormalizacao --> Desarmado: sai da janela agendada
 ```
 
-Quando ocorre um disparo, `alarmTriggered` funciona como latch: mesmo que o sensor volte ao normal, o alarme continua seu ciclo até ACK ou timeout. O relé GPIO25 alterna entre ligado e desligado usando `cycle_on` e `cycle_off`.
+Quando ocorre um disparo, `alarmTriggered` funciona como latch: mesmo que o sensor volte ao normal, o alarme continua seu ciclo até ACK ou timeout. O relé GPIO14 alterna entre ligado e desligado usando `cycle_on` e `cycle_off`.
 
 Limites aplicados pelo firmware:
 
 | Parâmetro | Mínimo | Máximo | Padrão |
 |---|---:|---:|---:|
-| Pulso GPIO4 | 1 s | 60 s | 5 s |
+| Pulso GPIO27 | 1 s | 60 s | 5 s |
 | Relé ligado no ciclo | 100 ms | 5000 ms | 500 ms |
 | Relé desligado no ciclo | 100 ms | 5000 ms | 500 ms |
 | Timeout do alarme | 10 s | 3600 s | 120 s |
-| Teste manual GPIO25 | fixo | fixo | 2 s |
+| Teste manual GPIO14 | fixo | fixo | 2 s |
 
 ## 13. Funcionamento da agenda
 
@@ -456,14 +456,20 @@ Ordem de prioridade para o dia atual:
 2. Agenda semanal, quando o dia da semana possui alguma janela habilitada.
 3. Horários globais `armTime` e `disarmTime` como fallback.
 
-Ao iniciar, o firmware sincroniza `alarmSystemArmed` com a agenda sem gerar pulso no GPIO4. Depois disso:
+Ao iniciar, o firmware sincroniza `alarmSystemArmed` com a agenda sem gerar pulso no GPIO27. Depois disso:
 
-- ao entrar em uma janela, gera pulso no GPIO4 e arma;
+- ao entrar em uma janela, gera pulso no GPIO27 e arma;
 - ao sair de uma janela, desarma, limpa o alarme e gera outro pulso;
 - enquanto permanece dentro ou fora da janela, não repete o pulso;
-- o pulso manual também arma o sistema imediatamente.
+- o pulso manual aciona somente o GPIO27 e não altera o estado armado.
 
 O offset NTP está fixo em UTC-3 (`BRAZIL_UTC_OFFSET_SECONDS`). O código não aplica automaticamente horário de verão nem configuração de fuso pelo painel.
+
+### 13.1 Agendas semanais dos relés auxiliares
+
+`relay12_weekly_schedule` e `relay13_weekly_schedule` armazenam uma janela independente para cada dia da semana. Cada item possui `enabled`, `on_time` e `off_time`. Todos os itens são inicializados com `enabled = false`; portanto, os GPIO12 e GPIO13 permanecem desligados até serem configurados na página web e salvos.
+
+Dentro da janela, o firmware mantém o respectivo GPIO em `HIGH`. Fora da janela, mantém `LOW`. O teste manual temporizado pode ligar o relé independentemente da agenda, sem alterar o estado de armamento do alarme.
 
 ## 14. Persistência no SPIFFS
 
@@ -503,9 +509,9 @@ O servidor roda na porta 80.
 | `GET /api/config` | Não | Retorna parâmetros, versão e agendas. |
 | `GET /api/diag` | Não | Retorna diagnóstico técnico. |
 | `GET /api/events` | Não | Retorna até 40 eventos em RAM. |
-| `GET /api/pulse` | Basic | Aciona o pulso GPIO4 e arma. |
-| `GET /api/test-sector?sector=1` | Basic | Testa um setor de 1 a 6. |
-| `GET /api/alarm-test` | Basic | Testa o relé GPIO25 por 2 segundos. |
+| `GET /api/pulse` | Basic | Aciona o pulso GPIO27 sem alterar o armamento. |
+| `GET /api/test-sector?sector=1` | Basic | Lê um setor de 1 a 2. |
+| `GET /api/alarm-test` | Basic | Testa o relé GPIO14 por 2 segundos. |
 | `GET /api/ack` | Basic | Reconhece e silencia o alarme. |
 | `POST /api/config/update` | Basic | Salva parâmetros em formulário URL encoded. |
 | `POST /api/schedule` | Basic | Salva agenda em JSON. |
@@ -747,17 +753,17 @@ Saída esperada: `android-app/app/build/outputs/apk/debug/app-debug.apk`.
 | Boot com Wi-Fi salvo | Conecta, mostra IP, inicia NTP, HTTP e OTA. |
 | Boot sem Wi-Fi salvo | Abre AP e portal; reinicia após timeout sem conexão. |
 | Cada sensor desarmado | Status muda, mas o relé de alarme não dispara. |
-| Cada sensor armado | Latch ativa, setor é memorizado e GPIO25 alterna. |
+| Cada sensor armado | Latch ativa, setor é memorizado e GPIO14 alterna. |
 | ACK com sensor normal | Silencia e permite um novo disparo. |
 | ACK com sensor ativo | Silencia e espera todos normalizarem. |
 | Timeout | Silencia automaticamente mantendo o sistema armado. |
-| Entrada na agenda | Arma e gera um único pulso GPIO4. |
+| Entrada na agenda | Arma e gera um único pulso GPIO27. |
 | Saída da agenda | Desarma, limpa estados e gera um único pulso. |
 | Janela 22:00-06:00 | Permanece ativa através da meia-noite. |
 | Regra mensal e semanal juntas | A mensal prevalece no dia correspondente. |
 | Upload somente do firmware | Lógica muda; páginas SPIFFS permanecem antigas. |
 | Upload FS | As páginas novas aparecem após recarregar sem cache. |
-| Teste GPIO25 durante alarme | API responde conflito e não interfere no alarme. |
+| Teste GPIO14 durante alarme | API responde conflito e não interfere no alarme. |
 | Botão Wi-Fi por 8 s | Apaga rede salva e reinicia. |
 
 ## 22. Resumo do projeto

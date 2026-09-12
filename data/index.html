@@ -378,6 +378,26 @@
 
     .pulse-indicator.on { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
 
+    .relay-controls {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(180px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .relay-control {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px;
+      background: #f8fbff;
+    }
+
+    .relay-status {
+      margin-top: 6px;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
     @media (max-width: 480px) {
       .sensor-grid { grid-template-columns: repeat(2, 1fr); }
     }
@@ -391,6 +411,7 @@
     @media (max-width: 740px) {
       .status-grid { grid-template-columns: 1fr; }
       .row { grid-template-columns: 1fr; }
+      .relay-controls { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -418,12 +439,8 @@
       <div class="panel">
         <h2>Setores</h2>
         <div class="sector-row">
-          <span class="sector" id="sector-1">Setor 1 (GPIO 32)</span>
-          <span class="sector" id="sector-2">Setor 2 (GPIO 33)</span>
-          <span class="sector" id="sector-3">Setor 3 (GPIO 27)</span>
-          <span class="sector" id="sector-4">Setor 4 (GPIO 13)</span>
-          <span class="sector" id="sector-5">Setor 5 (GPIO 16)</span>
-          <span class="sector" id="sector-6">Setor 6 (GPIO 17)</span>
+          <span class="sector" id="sector-1">Setor 1 (GPIO 19)</span>
+          <span class="sector" id="sector-2">Setor 2 (GPIO 18)</span>
         </div>
       </div>
 
@@ -431,18 +448,28 @@
         <h2>&#128270; Teste de Setores e Rele</h2>
         <div class="tiny">Leitura em tempo real dos reed switches, independente do sistema armado. Setor vermelho = contato aberto (sensor acionado).</div>
         <div class="sensor-grid">
-          <div class="sensor-card" id="sc-1"><div class="sc-label">Setor 1 &bull; GPIO 32</div><span class="sc-status" id="sc-st-1">FECHADO</span><button class="sensor-test-btn" data-sector="1">Testar S1 (GPIO32)</button></div>
-          <div class="sensor-card" id="sc-2"><div class="sc-label">Setor 2 &bull; GPIO 33</div><span class="sc-status" id="sc-st-2">FECHADO</span><button class="sensor-test-btn" data-sector="2">Testar S2 (GPIO33)</button></div>
-          <div class="sensor-card" id="sc-3"><div class="sc-label">Setor 3 &bull; GPIO 27</div><span class="sc-status" id="sc-st-3">FECHADO</span><button class="sensor-test-btn" data-sector="3">Testar S3 (GPIO27)</button></div>
-          <div class="sensor-card" id="sc-4"><div class="sc-label">Setor 4 &bull; GPIO 13</div><span class="sc-status" id="sc-st-4">FECHADO</span><button class="sensor-test-btn" data-sector="4">Testar S4 (GPIO13)</button></div>
-          <div class="sensor-card" id="sc-5"><div class="sc-label">Setor 5 &bull; GPIO 16</div><span class="sc-status" id="sc-st-5">FECHADO</span><button class="sensor-test-btn" data-sector="5">Testar S5 (GPIO16)</button></div>
-          <div class="sensor-card" id="sc-6"><div class="sc-label">Setor 6 &bull; GPIO 17</div><span class="sc-status" id="sc-st-6">FECHADO</span><button class="sensor-test-btn" data-sector="6">Testar S6 (GPIO17)</button></div>
+          <div class="sensor-card" id="sc-1"><div class="sc-label">Setor 1 &bull; GPIO 19</div><span class="sc-status" id="sc-st-1">FECHADO</span><button class="sensor-test-btn" data-sector="1">Testar S1 (GPIO19)</button></div>
+          <div class="sensor-card" id="sc-2"><div class="sc-label">Setor 2 &bull; GPIO 18</div><span class="sc-status" id="sc-st-2">FECHADO</span><button class="sensor-test-btn" data-sector="2">Testar S2 (GPIO18)</button></div>
         </div>
-        <div style="margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-          <button id="test-pulse-btn" class="btn btn-warning" type="button">&#9889; Acionar Pulso (GPIO4)</button>
-          <span style="font-size:0.88rem;color:var(--muted);"><span class="pulse-indicator" id="pulse-dot"></span>Rele Pulso: <strong id="pulse-relay-label">OFF</strong></span>
+        <div class="relay-controls">
+          <div class="relay-control">
+            <button id="test-pulse-btn" class="btn btn-warning" type="button">&#9889; Acionar Pulso (GPIO27)</button>
+            <div class="relay-status"><span class="pulse-indicator" id="pulse-dot"></span>Rele GPIO27: <strong id="pulse-relay-label">OFF</strong></div>
+          </div>
+          <div class="relay-control">
+            <button id="alarm-test-btn" class="btn btn-warning" type="button">Testar Rele Alarme GPIO14</button>
+            <div class="relay-status"><span class="pulse-indicator" id="alarm-dot"></span>Rele GPIO14: <strong id="alarm-relay-label">OFF</strong></div>
+          </div>
+          <div class="relay-control">
+            <button id="relay12-test-btn" class="btn btn-secondary" type="button">Acionar Pulso/Teste GPIO12</button>
+            <div class="relay-status"><span class="pulse-indicator" id="relay12-dot"></span>Rele GPIO12: <strong id="relay12-label">OFF</strong></div>
+          </div>
+          <div class="relay-control">
+            <button id="relay13-test-btn" class="btn btn-secondary" type="button">Acionar Pulso/Teste GPIO13</button>
+            <div class="relay-status"><span class="pulse-indicator" id="relay13-dot"></span>Rele GPIO13: <strong id="relay13-label">OFF</strong></div>
+          </div>
         </div>
-        <div class="tiny" style="margin-top:6px;">O acionamento do pulso arma o sistema. Certifique-se de que os setores estao normais antes.</div>
+        <div class="tiny" style="margin-top:6px;">Os testes manuais dos relés nao alteram o estado de armamento do sistema.</div>
       </div>
 
       <div class="panel">
@@ -510,6 +537,19 @@
       </div>
 
       <div class="panel">
+        <h2>Agendamento dos Relés GPIO12 e GPIO13</h2>
+        <div class="tiny">As agendas dos relés começam desativadas. Marque os dias, defina os horários e clique em Salvar Agendamento.</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Dia</th><th>GPIO12 ativo</th><th>Ligar</th><th>Desligar</th><th>GPIO13 ativo</th><th>Ligar</th><th>Desligar</th></tr>
+            </thead>
+            <tbody id="relay-weekly-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
         <h2>Funcoes Rapidas de Agenda</h2>
         <div class="tiny">Use para preencher a semana e o mes inteiro com horarios em poucos cliques.</div>
 
@@ -536,10 +576,7 @@
 
       <div class="row">
         <button id="ack-btn" class="btn btn-danger" type="button">Reconhecer/Silenciar Alarme</button>
-        <button id="pulse-btn" class="btn btn-warning" type="button">Acionar Pulso/Teste GPIO4</button>
       </div>
-
-      <button id="alarm-test-btn" class="btn btn-warning" type="button">Testar Rele Alarme GPIO25</button>
 
       <div class="links">
         <a href="/diag">Diagnostico</a>
@@ -597,7 +634,9 @@
       }
       if (!res.ok) {
         alert(await res.text());
+        return;
       }
+      alert(await res.text());
       await updateStatus();
     }
 
@@ -706,6 +745,32 @@
         const item = monthly[i] || { windows: [] };
         monthlyBody.insertAdjacentHTML('beforeend', scheduleRow(String(i + 1), 'm', i, item, cfg));
       }
+
+      drawRelaySchedules(cfg);
+    }
+
+    function relayScheduleRow(index, item12, item13) {
+      const relay12 = item12 || {};
+      const relay13 = item13 || {};
+      return `<tr>
+        <td>${WEEK_DAYS[index]}</td>
+        <td><input class="chk" type="checkbox" id="r12-enabled-${index}" ${relay12.enabled ? 'checked' : ''}></td>
+        <td><input type="time" id="r12-on-${index}" value="${safeTime(relay12.on_time, '08:00:00')}"></td>
+        <td><input type="time" id="r12-off-${index}" value="${safeTime(relay12.off_time, '18:00:00')}"></td>
+        <td><input class="chk" type="checkbox" id="r13-enabled-${index}" ${relay13.enabled ? 'checked' : ''}></td>
+        <td><input type="time" id="r13-on-${index}" value="${safeTime(relay13.on_time, '08:00:00')}"></td>
+        <td><input type="time" id="r13-off-${index}" value="${safeTime(relay13.off_time, '18:00:00')}"></td>
+      </tr>`;
+    }
+
+    function drawRelaySchedules(cfg) {
+      const relay12 = Array.isArray(cfg.relay12_weekly_schedule) ? cfg.relay12_weekly_schedule : [];
+      const relay13 = Array.isArray(cfg.relay13_weekly_schedule) ? cfg.relay13_weekly_schedule : [];
+      const body = document.getElementById('relay-weekly-body');
+      body.innerHTML = '';
+      for (let index = 0; index < 7; index++) {
+        body.insertAdjacentHTML('beforeend', relayScheduleRow(index, relay12[index], relay13[index]));
+      }
     }
 
     function collectSchedules() {
@@ -744,7 +809,24 @@
         });
       }
 
-      return { weekly, monthly };
+      const relay12_weekly = [];
+      const relay13_weekly = [];
+      for (let index = 0; index < 7; index++) {
+        relay12_weekly.push({
+          day_index: index,
+          enabled: document.getElementById(`r12-enabled-${index}`).checked,
+          on_time: document.getElementById(`r12-on-${index}`).value,
+          off_time: document.getElementById(`r12-off-${index}`).value
+        });
+        relay13_weekly.push({
+          day_index: index,
+          enabled: document.getElementById(`r13-enabled-${index}`).checked,
+          on_time: document.getElementById(`r13-on-${index}`).value,
+          off_time: document.getElementById(`r13-off-${index}`).value
+        });
+      }
+
+      return { weekly, monthly, relay12_weekly, relay13_weekly };
     }
 
     function getQuickTimes() {
@@ -811,15 +893,10 @@
 
       document.getElementById('sector-1').classList.toggle('violated', !!d.sector1_violated && !!d.alarm_triggered);
       document.getElementById('sector-2').classList.toggle('violated', !!d.sector2_violated && !!d.alarm_triggered);
-      document.getElementById('sector-3').classList.toggle('violated', !!d.sector3_violated && !!d.alarm_triggered);
-      document.getElementById('sector-4').classList.toggle('violated', !!d.sector4_violated && !!d.alarm_triggered);
-      document.getElementById('sector-5').classList.toggle('violated', !!d.sector5_violated && !!d.alarm_triggered);
-      document.getElementById('sector-6').classList.toggle('violated', !!d.sector6_violated && !!d.alarm_triggered);
 
       // Painel de teste de setores (leitura crua, independente do alarme)
       const rawStates = [
-        !!d.reed1_active, !!d.reed2_active, !!d.reed3_active,
-        !!d.reed4_active, !!d.reed5_active, !!d.reed6_active
+        !!d.reed1_active, !!d.reed2_active
       ];
       rawStates.forEach((open, i) => {
         const card = document.getElementById('sc-' + (i + 1));
@@ -834,12 +911,24 @@
       const lbl = document.getElementById('pulse-relay-label');
       dot.classList.toggle('on', pulseOn);
       lbl.textContent = pulseOn ? 'ATIVO' : 'OFF';
+
+      const relayStates = [
+        ['alarm_relay', 'alarm-dot', 'alarm-relay-label'],
+        ['relay12_active', 'relay12-dot', 'relay12-label'],
+        ['relay13_active', 'relay13-dot', 'relay13-label']
+      ];
+      relayStates.forEach(([stateKey, dotId, labelId]) => {
+        const active = !!d[stateKey];
+        document.getElementById(dotId).classList.toggle('on', active);
+        document.getElementById(labelId).textContent = active ? 'ATIVO' : 'OFF';
+      });
     }
 
     document.getElementById('test-pulse-btn').addEventListener('click', () => apiControl('/api/pulse'));
     document.getElementById('ack-btn').addEventListener('click', () => apiControl('/api/ack'));
-    document.getElementById('pulse-btn').addEventListener('click', () => apiControl('/api/pulse'));
     document.getElementById('alarm-test-btn').addEventListener('click', () => apiControl('/api/alarm-test'));
+    document.getElementById('relay12-test-btn').addEventListener('click', () => apiControl('/api/relay12-test'));
+    document.getElementById('relay13-test-btn').addEventListener('click', () => apiControl('/api/relay13-test'));
     document.querySelectorAll('.sensor-test-btn').forEach((btn) => {
       btn.addEventListener('click', () => apiTestSector(btn.dataset.sector));
     });
@@ -876,18 +965,21 @@
       const times = getQuickTimes();
       if (!times) return;
       applyWeeklyIndexes([0, 1, 2, 3, 4, 5, 6], true, times.arm, times.disarm);
+      alert('Semana inteira aplicada nos campos. Clique em Salvar Agendamento para gravar.');
     });
 
     document.getElementById('apply-workdays-btn').addEventListener('click', () => {
       const times = getQuickTimes();
       if (!times) return;
       applyWeeklyIndexes([1, 2, 3, 4, 5], true, times.arm, times.disarm);
+      alert('Dias uteis aplicados nos campos. Clique em Salvar Agendamento para gravar.');
     });
 
     document.getElementById('apply-weekend-btn').addEventListener('click', () => {
       const times = getQuickTimes();
       if (!times) return;
       applyWeeklyIndexes([0, 6], true, times.arm, times.disarm);
+      alert('Fim de semana aplicado nos campos. Clique em Salvar Agendamento para gravar.');
     });
 
     document.getElementById('clear-week-btn').addEventListener('click', () => {
@@ -897,12 +989,14 @@
           document.getElementById(`w-enabled-${i}-${slot}`).checked = false;
         }
       }
+      alert('Regras semanais limpas nos campos. Clique em Salvar Agendamento para gravar.');
     });
 
     document.getElementById('apply-month-all-btn').addEventListener('click', () => {
       const times = getQuickTimes();
       if (!times) return;
       applyMonthlyAll(true, times.arm, times.disarm);
+      alert('Mes inteiro aplicado nos campos. Clique em Salvar Agendamento para gravar.');
     });
 
     document.getElementById('clear-month-btn').addEventListener('click', () => {
@@ -912,6 +1006,7 @@
           document.getElementById(`m-enabled-${i}-${slot}`).checked = false;
         }
       }
+      alert('Regras mensais limpas nos campos. Clique em Salvar Agendamento para gravar.');
     });
 
     document.getElementById('cfg-form').addEventListener('submit', async (evt) => {
