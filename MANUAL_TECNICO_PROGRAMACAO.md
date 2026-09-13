@@ -234,7 +234,7 @@ O log é um buffer circular em RAM com capacidade para 40 eventos. Ao atingir o 
 | `alarmSystemArmed` | O sistema está autorizado a disparar. |
 | `alarmTriggered` | O latch do alarme foi acionado. |
 | `pulseActive` | O relé GPIO27 está em um pulso temporizado. |
-| `alarmTestActive` | O teste de 2 segundos do relé GPIO14 está ativo. |
+| `alarmTestActive` | O teste temporizado do relé GPIO14 está ativo. |
 | `relay12ScheduledActive` | O relé GPIO12 está dentro de uma janela semanal habilitada. |
 | `relay13ScheduledActive` | O relé GPIO13 está dentro de uma janela semanal habilitada. |
 | `violatedSector` | Primeiro setor considerado no disparo atual. |
@@ -350,7 +350,7 @@ O suporte ao formato antigo permite carregar um dia com apenas `enabled`, `arm_t
 | `performAlarmAcknowledge()` | Silencia o relé, limpa o latch e trata sensores ainda ativos. |
 | `handleManualPulse()` | Inicia pulso GPIO27 sem alterar o estado armado. |
 | `handleSectorTest()` | Lê um setor sob demanda sem disparar o alarme. |
-| `handleManualAlarmTest()` | Aciona GPIO14 por 2 segundos, se não houver alarme. |
+| `handleManualAlarmTest()` | Aciona GPIO14 pela duração configurada do teste, se não houver alarme. |
 | `handleAlarmAcknowledge()` | Expõe o reconhecimento pela API autenticada. |
 
 Após o ACK, se algum sensor continuar em `LOW`, o sistema permanece armado, mas não dispara novamente. O bloqueio só é removido quando todos retornam a `HIGH`.
@@ -443,8 +443,8 @@ Limites aplicados pelo firmware:
 | Pulso GPIO27 | 1 s | 60 s | 5 s |
 | Relé ligado no ciclo | 100 ms | 5000 ms | 500 ms |
 | Relé desligado no ciclo | 100 ms | 5000 ms | 500 ms |
-| Timeout do alarme | 10 s | 3600 s | 120 s |
-| Teste manual GPIO14 | fixo | fixo | 2 s |
+| Timeout do disparo real | 10 s | 7200 s | 120 s |
+| Teste manual GPIO14 | 1 s | 7200 s | 2 s |
 
 ## 13. Funcionamento da agenda
 
@@ -511,7 +511,7 @@ O servidor roda na porta 80.
 | `GET /api/events` | Não | Retorna até 40 eventos em RAM. |
 | `GET /api/pulse` | Basic | Aciona o pulso GPIO27 sem alterar o armamento. |
 | `GET /api/test-sector?sector=1` | Basic | Lê um setor de 1 a 2. |
-| `GET /api/alarm-test` | Basic | Testa o relé GPIO14 por 2 segundos. |
+| `GET /api/alarm-test` | Basic | Testa o relé GPIO14 pela duração configurada em `timeout_s`. |
 | `GET /api/ack` | Basic | Reconhece e silencia o alarme. |
 | `POST /api/config/update` | Basic | Salva parâmetros em formulário URL encoded. |
 | `POST /api/schedule` | Basic | Salva agenda em JSON. |

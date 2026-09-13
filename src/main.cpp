@@ -137,6 +137,7 @@ long pulseDurationMs = 5000;
 long alarmCycleDurationMs = 500;
 long alarmCycleIntervalMs = 500;
 long alarmTimeoutMs = 120000;
+long alarmTestDurationMs = 2000;
 
 struct ScheduleSlot {
     bool enabled;
@@ -175,7 +176,6 @@ bool relay12ScheduledActive = false;
 bool relay13ScheduledActive = false;
 bool alarmTestActive = false;
 unsigned long alarmTestStartTime = 0;
-const long alarmTestDurationMs = 2000;
 bool alarmSystemArmed = false;
 bool alarmTriggered = false;
 int violatedSector = 0;
@@ -405,7 +405,10 @@ void sanitizeConfigValues() {
     if (alarmCycleIntervalMs > 5000) alarmCycleIntervalMs = 5000;
 
     if (alarmTimeoutMs < 10000) alarmTimeoutMs = 10000;
-    if (alarmTimeoutMs > 3600000) alarmTimeoutMs = 3600000;
+    if (alarmTimeoutMs > 7200000) alarmTimeoutMs = 7200000;
+
+    if (alarmTestDurationMs < 1000) alarmTestDurationMs = 1000;
+    if (alarmTestDurationMs > 7200000) alarmTestDurationMs = 7200000;
 }
 
 int parseTimeToSeconds(const String& timeValue) {
@@ -805,7 +808,8 @@ void loadConfig() {
                 
                 if (doc.containsKey("cycle_on")) { alarmCycleDurationMs = doc["cycle_on"].as<long>(); }
                 if (doc.containsKey("cycle_off")) { alarmCycleIntervalMs = doc["cycle_off"].as<long>(); }
-                if (doc.containsKey("timeout_s")) { alarmTimeoutMs = doc["timeout_s"].as<long>() * 1000; } 
+                if (doc.containsKey("alarm_timeout_s")) { alarmTimeoutMs = doc["alarm_timeout_s"].as<long>() * 1000; }
+                if (doc.containsKey("timeout_s")) { alarmTestDurationMs = doc["timeout_s"].as<long>() * 1000; }
 
                 JsonArray weekly = doc["weekly_schedule"].as<JsonArray>();
                 if (!weekly.isNull()) {
@@ -932,7 +936,8 @@ void saveConfig() {
     
     doc["cycle_on"] = alarmCycleDurationMs;
     doc["cycle_off"] = alarmCycleIntervalMs;
-    doc["timeout_s"] = alarmTimeoutMs / 1000; 
+    doc["alarm_timeout_s"] = alarmTimeoutMs / 1000;
+    doc["timeout_s"] = alarmTestDurationMs / 1000;
 
     JsonArray weekly = doc.createNestedArray("weekly_schedule");
     for (int index = 0; index < 7; index++) {
@@ -1163,7 +1168,8 @@ void handleConfigAPI() {
     doc["pulse_duration"] = pulseDurationMs / 1000;
     doc["cycle_on"] = alarmCycleDurationMs;
     doc["cycle_off"] = alarmCycleIntervalMs;
-    doc["timeout_s"] = alarmTimeoutMs / 1000;
+    doc["alarm_timeout_s"] = alarmTimeoutMs / 1000;
+    doc["timeout_s"] = alarmTestDurationMs / 1000;
 
     JsonArray weekly = doc.createNestedArray("weekly_schedule");
     for (int index = 0; index < 7; index++) {
@@ -1606,7 +1612,8 @@ void handleConfigUpdate() {
         if (newDurationSeconds > 0) { pulseDurationMs = newDurationSeconds * 1000; }
         alarmCycleDurationMs = server.arg("cycle_on").toInt();
         alarmCycleIntervalMs = server.arg("cycle_off").toInt();
-        alarmTimeoutMs = server.arg("timeout_s").toInt() * 1000;
+        alarmTimeoutMs = server.arg("alarm_timeout_s").toInt() * 1000;
+        alarmTestDurationMs = server.arg("timeout_s").toInt() * 1000;
         sanitizeConfigValues();
 
         shouldSaveConfig = true;

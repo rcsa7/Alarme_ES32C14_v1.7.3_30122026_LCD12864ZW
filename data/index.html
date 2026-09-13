@@ -226,6 +226,13 @@
       font-size: 0.83rem;
     }
 
+    .duration-preview {
+      margin-top: -2px;
+      color: var(--brand-2);
+      font-size: 0.84rem;
+      font-weight: 700;
+    }
+
     .table-wrap {
       overflow-x: auto;
     }
@@ -491,8 +498,13 @@
           <label for="cycle_off">Duracao Ciclo Desligado (ms)</label>
           <input type="number" id="cycle_off" name="cycle_off" min="100" max="5000" required />
 
-          <label for="timeout_s">Timeout Alarme (segundos)</label>
-          <input type="number" id="timeout_s" name="timeout_s" min="10" max="3600" required />
+          <label for="timeout_s">Duracao Teste do Alarme (segundos, max. 2 horas)</label>
+          <input type="number" id="timeout_s" name="timeout_s" min="1" max="7200" required />
+          <div class="duration-preview" id="timeout_s_preview" aria-live="polite"></div>
+
+          <label for="alarm_timeout_s">Duracao Disparo Real (segundos, max. 2 horas)</label>
+          <input type="number" id="alarm_timeout_s" name="alarm_timeout_s" min="10" max="7200" required />
+          <div class="duration-preview" id="alarm_timeout_s_preview" aria-live="polite"></div>
 
           <button class="btn btn-save" type="submit">Salvar Configuracoes</button>
         </form>
@@ -538,15 +550,18 @@
 
       <div class="panel">
         <h2>Agendamento dos Relés GPIO12 e GPIO13</h2>
-        <div class="tiny">As agendas dos relés começam desativadas. Marque os dias, defina os horários e clique em Salvar Agendamento.</div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Dia</th><th>GPIO12 ativo</th><th>Ligar</th><th>Desligar</th><th>GPIO13 ativo</th><th>Ligar</th><th>Desligar</th></tr>
-            </thead>
-            <tbody id="relay-weekly-body"></tbody>
-          </table>
-        </div>
+        <details>
+          <summary>Mostrar agendamento dos reles</summary>
+          <div class="tiny">As agendas dos relés começam desativadas. Marque os dias, defina os horários e clique em Salvar Agendamento.</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Dia</th><th>GPIO12 ativo</th><th>Ligar</th><th>Desligar</th><th>GPIO13 ativo</th><th>Ligar</th><th>Desligar</th></tr>
+              </thead>
+              <tbody id="relay-weekly-body"></tbody>
+            </table>
+          </div>
+        </details>
       </div>
 
       <div class="panel">
@@ -869,6 +884,33 @@
       }
     }
 
+    function formatDuration(seconds) {
+      const totalSeconds = Math.max(0, Math.floor(Number(seconds) || 0));
+      const hours = Math.floor(totalSeconds / 3600);
+      const minutes = Math.floor((totalSeconds % 3600) / 60);
+      const remainingSeconds = totalSeconds % 60;
+      const parts = [];
+
+      if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hora' : 'horas'}`);
+      if (minutes > 0) parts.push(`${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}`);
+      if (remainingSeconds > 0 || parts.length === 0) {
+        parts.push(`${remainingSeconds} ${remainingSeconds === 1 ? 'segundo' : 'segundos'}`);
+      }
+
+      return parts.join(' e ');
+    }
+
+    function updateDurationPreview(inputId, previewId) {
+      const input = document.getElementById(inputId);
+      const preview = document.getElementById(previewId);
+      preview.textContent = `Tempo ajustado: ${formatDuration(input.value)}`;
+    }
+
+    function updateDurationPreviews() {
+      updateDurationPreview('timeout_s', 'timeout_s_preview');
+      updateDurationPreview('alarm_timeout_s', 'alarm_timeout_s_preview');
+    }
+
     async function loadConfig() {
       const cfg = await fetch('/api/config').then(r => r.json());
       document.getElementById('arm_time').value = (cfg.arm_time || '22:00:00').slice(0, 5);
@@ -876,11 +918,16 @@
       document.getElementById('pulse_duration').value = cfg.pulse_duration || 5;
       document.getElementById('cycle_on').value = cfg.cycle_on || 500;
       document.getElementById('cycle_off').value = cfg.cycle_off || 500;
-      document.getElementById('timeout_s').value = cfg.timeout_s || 120;
+      document.getElementById('timeout_s').value = cfg.timeout_s || 2;
+      document.getElementById('alarm_timeout_s').value = cfg.alarm_timeout_s || 120;
+      updateDurationPreviews();
       drawSchedules(cfg);
       document.getElementById('fw-version-pill').textContent = 'FW: ' + (cfg.fw_version || '--');
       document.title = 'Alarme Setor ESP32 ' + (cfg.fw_version || '');
     }
+
+    document.getElementById('timeout_s').addEventListener('input', updateDurationPreviews);
+    document.getElementById('alarm_timeout_s').addEventListener('input', updateDurationPreviews);
 
     async function updateStatus() {
       const d = await fetch('/api/status').then(r => r.json());

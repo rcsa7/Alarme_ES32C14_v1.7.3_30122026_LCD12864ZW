@@ -184,6 +184,8 @@ Durante um disparo, o GPIO14 alterna entre:
 - ligado pelo tempo `cycle_on`, padrao 500 ms;
 - desligado pelo tempo `cycle_off`, padrao 500 ms.
 
+Na pagina web, `Duracao Teste do Alarme` controla apenas o teste manual do GPIO14, e `Duracao Disparo Real` controla o timeout do disparo causado por violacao de setor. Abaixo de cada campo, a pagina mostra o valor convertido em horas, minutos e segundos. O painel de agendamento dos reles GPIO12 e GPIO13 fica recolhido e e aberto pela seta `Mostrar agendamento dos reles`.
+
 Limites aceitos:
 
 | Parametro | Minimo | Maximo | Padrao |
@@ -191,9 +193,10 @@ Limites aceitos:
 | Pulso GPIO27 | 1 s | 60 s | 5 s |
 | Ciclo ligado GPIO14 | 100 ms | 5000 ms | 500 ms |
 | Ciclo desligado GPIO14 | 100 ms | 5000 ms | 500 ms |
-| Timeout do disparo | 10 s | 3600 s | 120 s |
+| Timeout do disparo real | 10 s | 7200 s | 120 s |
+| Duracao do teste GPIO14 | 1 s | 7200 s | 2 s |
 
-Ao atingir o timeout, o disparo e desligado, mas o sistema permanece armado. Se o setor continuar aberto, ele pode provocar novo disparo no ciclo seguinte.
+Ao atingir o timeout do disparo real, o GPIO14 e desligado, mas o sistema permanece armado. Se o setor continuar aberto, ele pode provocar novo disparo no ciclo seguinte. A configuracao `alarm_timeout_s` controla o disparo real, enquanto `timeout_s` controla somente a duracao do teste manual do rele GPIO14.
 
 ## 10. Reconhecimento ACK
 
@@ -218,7 +221,7 @@ Pressionar ACK sem disparo apenas desperta temporariamente o LCD; nao altera o e
 
 ### Teste do rele GPIO14
 
-`GET /api/alarm-test` liga o GPIO14 por 2 segundos. O teste e bloqueado se houver alarme ativo. Um disparo real cancela o modo de teste.
+`GET /api/alarm-test` liga o GPIO14 pela duracao configurada em `timeout_s`. O teste e bloqueado se houver alarme ativo. Um disparo real cancela o modo de teste.
 
 ### Teste do GPIO27
 
