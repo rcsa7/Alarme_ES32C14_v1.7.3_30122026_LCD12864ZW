@@ -3,7 +3,7 @@
 ## 1. Identificacao
 
 - Projeto: Alarme Setor ESP32
-- Firmware: `v1.6.7_120926`
+- Firmware: `v1.6.9_241026_md4`
 - Plataforma: ESP32 com Arduino Framework e PlatformIO
 - Interface web: arquivos em SPIFFS
 - Aplicativo: Android nativo com WebView
@@ -49,6 +49,31 @@ flowchart TD
 | LCD SCL | 23 | I2C | - |
 
 O LCD usado e 20x4 no endereco I2C `0x27`.
+
+### 3.1 DIP switch SW1 da placa
+
+O `SW1` mostrado na placa e um DIP switch de quatro posicoes usado para selecionar o modo das saidas analogicas multiplexadas:
+
+| Saida da placa | GPIO do ESP32 | Funcoes selecionaveis |
+| --- | ---: | --- |
+| `Vo1/Io1` | 25 | `0-10 V` ou `0-20 mA` |
+| `Vo2/Io2` | 26 | `0-10 V` ou `0-20 mA` |
+
+Somente uma funcao de cada saida multiplexada deve ser habilitada por vez. A imagem da placa identifica o conjunto como `SW1`, mas nao informa neste projeto a combinacao exata de `ON/OFF` para cada posicao. Portanto, nao altere as chaves sem a tabela eletrica do fabricante ou sem confirmar a serigrafia da propria placa.
+
+O `SW1` e um seletor eletrico da placa, nao e o botao de reset Wi-Fi. O reset Wi-Fi e feito pelo botao fisico ligado ao GPIO17, descrito na secao 13.
+
+### Exemplo de uso do DIP SW1
+
+Suponha que um controlador externo aceite um sinal de tensao de `0-10 V`:
+
+1. Use os bornes identificados como `Vo1` ou `Vo2`, conforme o canal desejado.
+2. Consulte a tabela da placa para localizar a combinacao do `SW1` que seleciona `Vo` (`0-10 V`).
+3. Desligue a alimentacao antes de mudar as alavancas do DIP.
+4. Configure o `SW1` conforme essa tabela e ligue novamente a placa.
+5. Nao conecte o mesmo canal simultaneamente aos bornes `Vo` e `Io`.
+
+Para um controlador que aceite sinal de corrente, o procedimento e equivalente, mas deve ser selecionada a funcao `Io` (`0-20 mA`) e usados os bornes `Io1` ou `Io2`. A posicao fisica exata de cada alavanca depende da tabela eletrica do fabricante; a foto disponivel confirma a funcao do `SW1`, mas nao mostra essa tabela.
 
 ## 4. Estados Internos Principais
 
@@ -101,18 +126,35 @@ O offset e fixo e nao aplica horario de verao automaticamente.
 
 ### 6.3 Prioridade
 
-A selecao da agenda diaria segue esta ordem:
+O firmware escolhe uma unica fonte de horarios por vez, nesta ordem, da maior para a menor prioridade:
 
-1. Regra mensal do dia, se houver pelo menos uma janela habilitada.
-2. Regra semanal do dia da semana, se houver pelo menos uma janela habilitada.
-3. Horario base, chamado `fallback`.
+| Prioridade | Fonte | Quando e selecionada |
+| ---: | --- | --- |
+| 1 (maior) | Semanal (`weekly`) | Existe pelo menos uma janela habilitada para o dia da semana atual; **ou** uma janela noturna habilitada do dia anterior ainda esta em andamento. |
+| 2 | Mensal (`monthly`) | Nao ha prioridade semanal e existe pelo menos uma janela habilitada para o dia do mes atual. |
+| 3 (menor) | Base (`fallback`) | Nao existe regra semanal nem mensal aplicavel; usa os horarios da secao Configuracao Base. |
 
-A fonte ativa e exposta pela API como `monthly`, `weekly` ou `fallback`.
+**Importante: a prioridade escolhe a fonte do dia; nao escolhe simplesmente a janela que estiver ativa naquele instante.** Por isso:
+
+- Se houver qualquer janela semanal habilitada para hoje, a agenda semanal controla o dia inteiro. Mesmo antes da primeira janela ou entre janelas, as regras mensal e base ficam ignoradas.
+- Se nao houver regra semanal para hoje, mas uma janela noturna de ontem ainda estiver em andamento, a semanal continua controlando ate seu horario de desarme. Depois disso, a mensal de hoje (se habilitada) ou o fallback passa a valer.
+- Sem prioridade semanal, basta existir uma janela mensal habilitada para o dia do mes para a fonte mensal controlar o dia inteiro. Fora dos horarios mensais, o fallback nao e usado.
+- O fallback so e escolhido quando nao ha regra semanal aplicavel nem janela mensal habilitada para a data.
+- As janelas habilitadas da fonte escolhida sao combinadas: o alarme fica armado se estiver dentro de **qualquer** uma delas. Uma janela desativada nao participa.
+
+Exemplos:
+
+1. **Hoje tem regra semanal**, mesmo que ela comece as 22:00: antes das 22:00 o sistema fica desarmado segundo a semanal; uma janela mensal que esteja ativa nesse horario nao tem efeito.
+2. **Hoje nao tem regra semanal, mas tem mensal 22:00-06:00:** a mensal e a fonte do dia. O fallback nao substitui a mensal durante o periodo entre 06:00 e 22:00.
+3. **A regra semanal de ontem cruza a meia-noite e termina as 04:00:** essa continuacao semanal permanece prioritaria ate as 04:00. A partir dai, se nao houver regra semanal para hoje, o firmware seleciona a mensal de hoje ou o fallback. Se a nova fonte estiver dentro de uma janela, o sistema pode continuar armado sem um pulso de desarme/novo armamento.
+
+A fonte selecionada aparece no painel/API como `weekly`, `monthly` ou `fallback`. As Funcoes Rapidas de Agenda apenas preenchem os campos da tabela; nao criam uma quarta fonte nem salvam automaticamente. E necessario clicar em **Salvar Agendamento**.
 
 ### 6.4 Calculo da janela
 
-- Se armar for antes de desarmar, a janela vale no mesmo dia.
-- Se armar for depois de desarmar, a janela atravessa a meia-noite.
+- Na agenda semanal, se armar for antes de desarmar, a janela vale no mesmo dia.
+- Na agenda semanal, se armar for depois de desarmar, a janela comeca no dia configurado e termina na madrugada do dia seguinte. Ela nao vale na madrugada anterior ao seu inicio.
+- Na agenda mensal e na base, uma janela noturna e calculada como ativa quando a hora atual e maior ou igual ao horario de armar **ou** menor que o horario de desarmar. Essas fontes usam a regra selecionada para a data atual; apenas a semanal identifica explicitamente a continuacao da vespera.
 - O instante de armar e inclusivo.
 - O instante de desarmar e exclusivo.
 - Se os dois horarios forem iguais, a janela e considerada inativa.
@@ -122,6 +164,21 @@ Exemplo de janela noturna:
 - Armar: `22:00:00`
 - Desarmar: `06:00:00`
 - Ativa de 22:00 ate 05:59:59.
+
+Exemplo semanal: domingo 22:00-04:00 e segunda 22:00-06:00. Arma domingo as 22:00, permanece armado na virada, desarma segunda as 04:00 e arma novamente segunda as 22:00. Janelas semanais sobrepostas sao unidas: nao ha pulso entre elas enquanto alguma estiver ativa.
+
+### 6.5 Como configurar pela pagina web
+
+1. Abra o painel do ESP32 e localize **Agendamento Semanal** e **Agendamento Mensal**.
+2. Expanda a tabela desejada, marque **Ativo** para cada janela que deve valer e preencha os horarios de **Armar** e **Desarmar**. Cada dia aceita ate tres janelas.
+3. Consulte a prioridade da secao 6.3: habilitar uma regra de prioridade maior pode fazer com que as regras inferiores nao sejam usadas naquele dia, mesmo nos horarios em que a janela superior esteja fora.
+4. Opcionalmente, use **Funcoes Rapidas de Agenda** para preencher varios dias de uma vez. Os botoes rapidos alteram os campos da tela; ainda nao enviam nada ao ESP32.
+5. Clique em **Salvar Agendamento Semana e Mes**. O painel envia as agendas do alarme e dos reles auxiliares ao firmware. O servidor valida os horarios, atualiza a configuracao e a grava no SPIFFS.
+6. Confirme no indicador **Fonte Agenda** se o ESP32 informa `weekly`, `monthly` ou `fallback`. O indicador mostra a fonte escolhida para a data/hora atual, nao apenas qual tabela foi editada.
+
+O ajuste dos horarios globais em **Configuracao Base (Fallback)** usa o botao **Salvar Configuracoes**, separado de **Salvar Agendamento**. Essa configuracao so controla o alarme quando a hierarquia chegar ao fallback.
+
+As agendas de GPIO12 e GPIO13 tambem sao configuradas e salvas nesse painel, mas sao independentes da hierarquia semanal/mensal/fallback do alarme. Cada rele auxiliar tem sua propria janela semanal por dia e seu teste manual pode liga-lo independentemente da agenda.
 
 ## 7. Armamento e Desarmamento pelo GPIO27
 
@@ -266,7 +323,21 @@ O WiFiManager tenta usar uma rede previamente salva. Sem conexao, abre o portal:
 
 Durante o portal, um sensor aberto gera aviso no LCD e no log, mas nao aciona o rele GPIO14.
 
-Para apagar as credenciais Wi-Fi, mantenha o botao GPIO17 pressionado por 8 segundos. O firmware chama `resetSettings()`, desconecta e reinicia.
+### 13.1 Botao fisico - reset das credenciais Wi-Fi
+
+O botao fisico ligado ao GPIO17 serve exclusivamente para apagar a rede Wi-Fi salva e nao arma, desarma ou reconhece o alarme. Ele nao e o DIP switch `SW1` da placa.
+
+Para usar o botao de reset Wi-Fi:
+
+1. Com o ESP32 ligado, mantenha o botao de reset Wi-Fi pressionado.
+2. Aguarde pelo menos 8 segundos.
+3. Solte o botao assim que aparecer `Reset Wi-Fi...` no LCD ou o equipamento iniciar o reinicio.
+4. No celular ou computador, conecte-se ao ponto de acesso `Alarme_Setor_ESP32`.
+5. Abra `192.168.4.1` no navegador e informe a nova rede Wi-Fi.
+
+Ao atingir 8 segundos, o firmware apaga as credenciais salvas, desconecta o Wi-Fi e reinicia o ESP32. Durante esse procedimento, a mensagem `Reset Wi-Fi...` pode ser exibida no LCD. O ponto de acesso usa a senha `password`.
+
+O botao de reset usa `INPUT_PULLUP`: em repouso o GPIO17 fica em `HIGH` e, quando pressionado, fica em `LOW`. Um toque curto nao executa o reset; e necessario manter o botao pressionado durante todo o periodo.
 
 ## 14. Interface Web e APIs
 

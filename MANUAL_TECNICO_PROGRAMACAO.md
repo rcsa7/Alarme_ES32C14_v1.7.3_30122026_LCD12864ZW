@@ -1,6 +1,6 @@
 # Manual Técnico de Programação - Alarme de Setor ESP32
 
-**Firmware documentado:** `v1.6.7_120926`  
+**Firmware documentado:** `v1.6.9_241026_md4`
 **Plataforma:** ESP32 Dev Module  
 **Framework:** Arduino  
 **Ambiente de desenvolvimento:** Visual Studio Code + PlatformIO  
@@ -194,6 +194,10 @@ O aplicativo usa Android Gradle Plugin `8.7.3`, Kotlin `1.9.24`, Java/JVM 17, `c
 
 As entradas usam `INPUT_PULLUP`. Em repouso, o ESP32 lê `HIGH`; quando um contato fecha para GND, lê `LOW`. Os relés foram programados com lógica direta: `HIGH` aciona e `LOW` desliga.
 
+O `SW1` da placa é um DIP switch de quatro posições e não é um GPIO de entrada do firmware. Ele seleciona o modo das saídas analógicas multiplexadas `Vo1/Io1` e `Vo2/Io2`, associadas aos GPIO25 e GPIO26: `0-10 V` ou `0-20 mA`. A documentação disponível da placa não informa a combinação exata de `ON/OFF` de cada posição; essa configuração deve ser confirmada pela serigrafia ou pela tabela elétrica do fabricante. O botão de reset Wi-Fi do firmware é outro componente, ligado ao GPIO17.
+
+Exemplo: para ligar um controlador que recebe `0-10 V`, deve-se selecionar a função `Vo` no `SW1` conforme a tabela do fabricante e usar o borne `Vo1` ou `Vo2`. Para um controlador que recebe `0-20 mA`, deve-se selecionar `Io` e usar o borne correspondente. Nunca se deve conectar o mesmo canal a `Vo` e `Io` ao mesmo tempo.
+
 O LED RGB é de ânodo comum, portanto seu PWM é invertido: nível visual 255 é escrito como duty cycle 0, e nível visual 0 como duty cycle 255.
 
 ## 8. Estruturas de dados e estados principais
@@ -213,7 +217,7 @@ Cada janela informa se está habilitada e guarda horários no formato `HH:MM:SS`
 - 7 dias na agenda semanal;
 - 31 dias na agenda mensal;
 - até 3 janelas por dia;
-- uma lista temporária com as janelas ativas do dia atual.
+- uma lista temporária com até seis janelas: três do dia atual e até três continuações semanais da véspera.
 
 ### 8.2 Registro de eventos
 
@@ -302,12 +306,14 @@ Na versão documentada, painel e OTA web são forçados para `admin/admin`. A se
 | `sanitizeDaySchedule()` | Corrige horários inválidos de um dia. |
 | `sanitizeSchedules()` | Valida toda a agenda. |
 | `isInsideArmedWindow()` | Testa se um horário pertence a uma janela. |
+| `isInsideWeeklyWindow()` | Avalia a janela semanal pelo dia de início ou sua continuação na véspera. |
+| `isInsideActiveScheduleWindow()` | Aplica o cálculo semanal isolado ou o cálculo original mensal/base. |
 | `dayHasEnabledSlots()` | Verifica se o dia possui alguma janela habilitada. |
 | `copyDayToActiveSchedule()` | Copia as janelas habilitadas para a agenda ativa. |
 | `setActiveWindowSummary()` | Escolhe os horários apresentados no painel/LCD. |
 | `getCurrentDateParts()` | Obtém dia da semana e dia do mês pelo epoch NTP. |
-| `selectActiveSchedule()` | Aplica prioridade mensal, semanal e fallback. |
-| `isInsideAnyArmedWindow()` | Testa as até três janelas ativas. |
+| `selectActiveSchedule()` | Aplica prioridade semanal, mensal e fallback, incluindo continuações semanais. |
+| `isInsideAnyArmedWindow()` | Testa as até seis janelas selecionadas. |
 
 Uma janela comum, por exemplo 08:00 a 18:00, usa a condição `agora >= início && agora < fim`. Uma janela que atravessa a meia-noite, por exemplo 22:00 a 06:00, usa `agora >= 22:00 || agora < 06:00`. Horários iguais representam janela desabilitada na prática.
 
@@ -448,28 +454,65 @@ Limites aplicados pelo firmware:
 
 ## 13. Funcionamento da agenda
 
-A agenda é recalculada uma vez por segundo após atualização do NTP.
+A agenda principal do alarme é recalculada uma vez por segundo, após a atualização do NTP. `selectActiveSchedule()` escolhe uma fonte e copia suas janelas para `activeScheduleWindows`; `isInsideAnyArmedWindow()` determina se o resultado combinado mantém o sistema armado.
 
-Ordem de prioridade para o dia atual:
+### 13.1 Hierarquia exata das fontes
 
-1. Agenda mensal, quando o dia 1..31 possui alguma janela habilitada.
-2. Agenda semanal, quando o dia da semana possui alguma janela habilitada.
-3. Horários globais `armTime` e `disarmTime` como fallback.
+A ordem é **semanal > mensal > fallback**. A decisão depende da existência de regras habilitadas para a data, não de uma busca pela janela que esteja ativa naquele instante:
 
-Ao iniciar, o firmware sincroniza `alarmSystemArmed` com a agenda sem gerar pulso no GPIO27. Depois disso:
+| Nível | Fonte selecionada | Condição no código | Efeito sobre fontes inferiores |
+| ---: | --- | --- | --- |
+| 1 | Semanal (`weekly`) | Existe ao menos uma janela habilitada para o dia da semana atual, **ou** uma janela noturna habilitada da véspera ainda está em andamento. | Mensal e fallback são ignorados enquanto a fonte semanal for selecionada, inclusive fora das janelas de hoje. |
+| 2 | Mensal (`monthly`) | Não foi selecionada a semanal e existe ao menos uma janela habilitada para o dia do mês atual. | Fallback é ignorado nesse dia, inclusive fora dos horários mensais. |
+| 3 | Base (`fallback`) | Não há regra semanal aplicável nem janela mensal habilitada para o dia atual; também é o padrão quando a data NTP não está disponível. | Usa `armTime` e `disarmTime`, os horários globais da configuração base. |
 
-- ao entrar em uma janela, gera pulso no GPIO27 e arma;
-- ao sair de uma janela, desarma, limpa o alarme e gera outro pulso;
-- enquanto permanece dentro ou fora da janela, não repete o pulso;
-- o pulso manual aciona somente o GPIO27 e não altera o estado armado.
+**Habilitada não significa ativa agora.** Se houver qualquer janela semanal habilitada para hoje, a semanal controla o dia inteiro. Por exemplo, uma janela semanal 22:00-06:00 deixa o alarme desarmado antes das 22:00, mesmo que a mensal ou o fallback pedisse armamento nesse horário. A regra mensal funciona do mesmo modo: uma janela habilitada para o dia seleciona a fonte mensal o dia inteiro e impede que o fallback seja usado.
+
+Uma janela semanal noturna pertence ao dia em que começa. Na virada, sua continuação da véspera só permanece prioritária quando `arm > disarm` e o horário atual ainda é menor que o horário de desarme. Se também houver regra habilitada para o dia atual, a fonte semanal continua selecionada e as janelas atuais e as continuações válidas da véspera entram no cálculo combinado.
+
+Exemplos:
+
+1. **Semanal bloqueia mensal:** segunda-feira tem janela semanal habilitada para 22:00-06:00 e a mensal do dia também está habilitada para 08:00-18:00. A fonte é semanal o dia inteiro. O sistema fica desarmado antes das 22:00; a janela mensal das 08:00 não é executada.
+2. **Mensal bloqueia fallback:** não há regra semanal aplicável e o dia 15 possui janela mensal habilitada para 22:00-06:00. A fonte é mensal durante o dia 15; o fallback não substitui a mensal entre 06:00 e 22:00.
+3. **Fallback selecionado:** não há regra semanal para hoje nem janela mensal habilitada para o número do dia. Somente nesse caso os horários base determinam a janela.
+4. **Continuação semanal:** domingo tem 22:00-04:00 e segunda não tem regra semanal. A janela de domingo continua sendo a fonte semanal na madrugada de segunda até 04:00. Depois, passa-se à mensal de segunda, se habilitada, ou ao fallback. Se a fonte seguinte também determinar armado, não há pulso intermediário.
+
+`activeScheduleSource` informa a fonte escolhida (`weekly`, `monthly` ou `fallback`) e é publicado em `/api/status` como `schedule_source`. `active_arm_time` e `active_disarm_time` resumem uma janela ativa ou, quando nenhuma está ativa, a primeira janela da fonte selecionada; não descrevem todas as janelas.
+
+### 13.2 Cálculo das janelas e transições
+
+Na fonte semanal, `isInsideWeeklyWindow()` associa cada janela ao dia em que começa: a janela diurna testa `agora >= armar && agora < desarmar`; a janela noturna do próprio dia testa `agora >= armar`; a continuação da véspera testa `agora < desarmar`. O horário de armar é inclusivo, o de desarmar é exclusivo e horários iguais nunca armam.
+
+Mensal e fallback usam `isInsideArmedWindow()`: uma janela diurna usa o intervalo semiaberto; uma noturna usa `agora >= armar || agora < desarmar`. Essas fontes usam a regra selecionada para a data atual e não montam uma continuação separada da data anterior como a semanal.
+
+As até três janelas habilitadas da fonte são combinadas por OU: o alarme fica armado se qualquer janela estiver ativa. Na agenda semanal podem ser avaliadas até três janelas do dia atual e até três continuações da véspera. Janelas sobrepostas ou encostadas não causam pulsos intermediários; uma lacuna em que nenhuma janela esteja ativa gera uma transição para desarmado.
+
+No `loop()`, o resultado atual é comparado com `previousInsideArmedWindow`:
+
+- Na primeira avaliação após o boot, `alarmSystemArmed` sincroniza com a janela vigente **sem pulso no GPIO27**. O estado externo da central deve estar coerente, pois o ESP32 não recebe retorno de confirmação.
+- Uma transição de desarmado para armado inicia o pulso GPIO27 e define `alarmSystemArmed = true`.
+- Uma transição de armado para desarmado limpa o estado do alarme e inicia o pulso GPIO27 para desarmar.
+- Se a prioridade muda de fonte, mas o resultado combinado continua armado (ou continua desarmado), não há transição nem pulso.
+- A avaliação ocorre uma vez por segundo; essa é também a cadência de detecção da entrada ou saída da janela.
+- O pulso manual GPIO27 não altera `alarmSystemArmed` nem `previousInsideArmedWindow`; não é uma fonte de agenda.
+
+### 13.3 Configuração pela interface web e salvamento
+
+O painel obtém as regras por `GET /api/config`. O JavaScript monta as tabelas semanal, mensal e as tabelas independentes de GPIO12/GPIO13. Cada dia da agenda do alarme possui até três itens `{enabled, arm_time, disarm_time}`. Os atalhos de preenchimento alteram os campos HTML no navegador, mas não enviam nem salvam as alterações sozinhos.
+
+Ao clicar em **Salvar Agendamento Semana e Mes**, `collectSchedules()` monta o JSON e envia `POST /api/schedule` com autenticação de controle. `handleScheduleUpdateAPI()` exige os arrays `weekly`, `monthly`, `relay12_weekly` e `relay13_weekly`, valida os horários, sanitiza as regras e grava a configuração em `/config.json` no SPIFFS. O painel só deve considerar a operação concluída após confirmar sucesso; JSON ou horário inválido retorna erro HTTP.
+
+Os horários globais de fallback são editados em **Configuracao Base** e enviados separadamente por `POST /api/config/update`, usando **Salvar Configuracoes**. Salvar a configuração base não substitui as regras semanais/mensais; salvar a agenda não altera os horários globais de fallback.
+
+O indicador **Fonte Agenda** lê `schedule_source` de `/api/status`; ele confirma qual nível da hierarquia está sendo aplicado agora. A página não calcula a prioridade localmente: a decisão pertence ao firmware.
+
+### 13.4 Agendas semanais dos relés auxiliares
+
+`relay12_weekly_schedule` e `relay13_weekly_schedule` armazenam uma janela independente para cada dia da semana. Cada item possui `enabled`, `on_time` e `off_time`. Todos os itens são inicializados com `enabled = false`; portanto, GPIO12 e GPIO13 permanecem desligados até serem configurados na página web e salvos.
+
+Dentro da janela, o firmware mantém o respectivo GPIO em `HIGH`; fora dela, mantém `LOW`. Cada relé combina a janela do dia atual com a continuação noturna da véspera, mas não participa da hierarquia semanal/mensal/fallback do alarme principal. O teste manual temporizado pode ligar o relé independentemente da agenda, sem alterar o estado de armamento do alarme.
 
 O offset NTP está fixo em UTC-3 (`BRAZIL_UTC_OFFSET_SECONDS`). O código não aplica automaticamente horário de verão nem configuração de fuso pelo painel.
-
-### 13.1 Agendas semanais dos relés auxiliares
-
-`relay12_weekly_schedule` e `relay13_weekly_schedule` armazenam uma janela independente para cada dia da semana. Cada item possui `enabled`, `on_time` e `off_time`. Todos os itens são inicializados com `enabled = false`; portanto, os GPIO12 e GPIO13 permanecem desligados até serem configurados na página web e salvos.
-
-Dentro da janela, o firmware mantém o respectivo GPIO em `HIGH`. Fora da janela, mantém `LOW`. O teste manual temporizado pode ligar o relé independentemente da agenda, sem alterar o estado de armamento do alarme.
 
 ## 14. Persistência no SPIFFS
 
@@ -760,7 +803,9 @@ Saída esperada: `android-app/app/build/outputs/apk/debug/app-debug.apk`.
 | Entrada na agenda | Arma e gera um único pulso GPIO27. |
 | Saída da agenda | Desarma, limpa estados e gera um único pulso. |
 | Janela 22:00-06:00 | Permanece ativa através da meia-noite. |
-| Regra mensal e semanal juntas | A mensal prevalece no dia correspondente. |
+| Regra mensal e semanal juntas | A semanal prevalece, inclusive fora de suas janelas quando habilitada no dia atual. |
+| Domingo 22:00-04:00; segunda 22:00-06:00 | Desarma segunda às 04:00 e arma novamente às 22:00. |
+| Continuação semanal sem regra no dia seguinte | A continuação prevalece até seu término; depois mensal/base volta a valer. |
 | Upload somente do firmware | Lógica muda; páginas SPIFFS permanecem antigas. |
 | Upload FS | As páginas novas aparecem após recarregar sem cache. |
 | Teste GPIO14 durante alarme | API responde conflito e não interfere no alarme. |

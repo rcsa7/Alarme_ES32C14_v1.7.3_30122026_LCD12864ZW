@@ -1,5 +1,5 @@
 /*
- * Alarme de Setor e Pulso para ESP32 (v1.6.7_120926)
+ * Alarme de Setor e Pulso para ESP32 (v1.6.9_241026_md4)
  *
  * Resumo:
  * - Relé de pulso/teste em GPIO27.
@@ -115,7 +115,7 @@ LiquidCrystal_I2C lcd(0x27, 20, 4);
 const int I2C_SDA_PIN = 21; // Padrão ESP32
 const int I2C_SCL_PIN = 23; // GPIO23 - Clock I2C
 
-#define FW_VERSION "v1.6.7_120926"
+#define FW_VERSION "v1.6.9_241026_md4"
 
 const char* WIFI_AP_NAME = "Alarme_Setor_ESP32";
 const char* WIFI_AP_PASSWORD = "password";
@@ -150,8 +150,9 @@ ScheduleSlot weeklySchedule[7][MAX_WINDOWS_PER_DAY];
 ScheduleSlot monthlySchedule[31][MAX_WINDOWS_PER_DAY];
 ScheduleSlot relay12WeeklySchedule[7];
 ScheduleSlot relay13WeeklySchedule[7];
-ScheduleSlot activeScheduleWindows[MAX_WINDOWS_PER_DAY];
+ScheduleSlot activeScheduleWindows[MAX_WINDOWS_PER_DAY * 2];
 uint8_t activeScheduleWindowCount = 0;
+uint8_t activeCurrentDayWindowCount = 0;
 char activeArmTime[9] = "22:00:00";
 char activeDisarmTime[9] = "06:00:00";
 char activeScheduleSource[16] = "fallback";
@@ -299,7 +300,9 @@ void configModeCallback (WiFiManager *myWiFiManager) {
     ticker.attach(0.2, tick);
 
     requestLcdBacklight(20000);
-    lcdPrintLine(3, "Cfg Wi-Fi ativa...");
+    lcdPrintLine(1, "Wi-Fi: config. ativa");
+    lcdPrintLine(2, "Conecte-se ao AP:");
+    lcdPrintLine(3, String(WIFI_AP_NAME));
     addEventLog("Portal de configuracao Wi-Fi ativo");
 }
 
@@ -520,6 +523,34 @@ bool dayHasEnabledSlots(const ScheduleSlot daySlots[]) {
     return false;
 }
 
+bool isInsideWeeklyWindow(const String& currentTime, const ScheduleSlot& slot, bool previousDay) {
+    if (!slot.enabled) return false;
+
+    int nowSeconds = parseTimeToSeconds(currentTime);
+    int armSeconds = parseTimeToSeconds(String(slot.arm));
+    int disarmSeconds = parseTimeToSeconds(String(slot.disarm));
+    if (nowSeconds < 0 || armSeconds < 0 || disarmSeconds < 0 || armSeconds == disarmSeconds) {
+        return false;
+    }
+
+    if (previousDay) {
+        return armSeconds > disarmSeconds && nowSeconds < disarmSeconds;
+    }
+    if (armSeconds < disarmSeconds) {
+        return nowSeconds >= armSeconds && nowSeconds < disarmSeconds;
+    }
+    return nowSeconds >= armSeconds;
+}
+
+bool isInsideActiveScheduleWindow(const String& currentTime, int index) {
+    const ScheduleSlot& slot = activeScheduleWindows[index];
+    if (!slot.enabled) return false;
+    if (strcmp(activeScheduleSource, "weekly") == 0) {
+        return isInsideWeeklyWindow(currentTime, slot, index >= activeCurrentDayWindowCount);
+    }
+    return isInsideArmedWindow(currentTime, String(slot.arm), String(slot.disarm));
+}
+
 void copyDayToActiveSchedule(const ScheduleSlot daySlots[]) {
     activeScheduleWindowCount = 0;
     for (int slotIndex = 0; slotIndex < MAX_WINDOWS_PER_DAY; slotIndex++) {
@@ -542,7 +573,7 @@ void setActiveWindowSummary(const String& currentTime) {
     strlcpy(activeDisarmTime, activeScheduleWindows[0].disarm, sizeof(activeDisarmTime));
 
     for (int index = 0; index < activeScheduleWindowCount; index++) {
-        if (isInsideArmedWindow(currentTime, String(activeScheduleWindows[index].arm), String(activeScheduleWindows[index].disarm))) {
+        if (isInsideActiveScheduleWindow(currentTime, index)) {
             strlcpy(activeArmTime, activeScheduleWindows[index].arm, sizeof(activeArmTime));
             strlcpy(activeDisarmTime, activeScheduleWindows[index].disarm, sizeof(activeDisarmTime));
             return;
@@ -573,11 +604,35 @@ void selectActiveSchedule() {
 
     setDayScheduleDefault(activeScheduleWindows, true, armTime, disarmTime);
     activeScheduleWindowCount = 1;
+    activeCurrentDayWindowCount = 0;
     strlcpy(activeArmTime, armTime, sizeof(activeArmTime));
     strlcpy(activeDisarmTime, disarmTime, sizeof(activeDisarmTime));
     strlcpy(activeScheduleSource, "fallback", sizeof(activeScheduleSource));
 
     if (!getCurrentDateParts(weekDay, monthDay)) {
+        setActiveWindowSummary(currentTimeFormatted);
+        return;
+    }
+
+    int previousWeekDay = (weekDay + 6) % 7;
+    bool hasPreviousWeeklyWindow = false;
+    for (int index = 0; index < MAX_WINDOWS_PER_DAY; index++) {
+        if (isInsideWeeklyWindow(currentTimeFormatted, weeklySchedule[previousWeekDay][index], true)) {
+            hasPreviousWeeklyWindow = true;
+            break;
+        }
+    }
+
+    if (dayHasEnabledSlots(weeklySchedule[weekDay]) || hasPreviousWeeklyWindow) {
+        copyDayToActiveSchedule(weeklySchedule[weekDay]);
+        activeCurrentDayWindowCount = activeScheduleWindowCount;
+        for (int index = 0; index < MAX_WINDOWS_PER_DAY; index++) {
+            const ScheduleSlot& previousSlot = weeklySchedule[previousWeekDay][index];
+            if (isInsideWeeklyWindow(currentTimeFormatted, previousSlot, true)) {
+                activeScheduleWindows[activeScheduleWindowCount++] = previousSlot;
+            }
+        }
+        strlcpy(activeScheduleSource, "weekly", sizeof(activeScheduleSource));
         setActiveWindowSummary(currentTimeFormatted);
         return;
     }
@@ -589,20 +644,12 @@ void selectActiveSchedule() {
         return;
     }
 
-    if (dayHasEnabledSlots(weeklySchedule[weekDay])) {
-        copyDayToActiveSchedule(weeklySchedule[weekDay]);
-        strlcpy(activeScheduleSource, "weekly", sizeof(activeScheduleSource));
-        setActiveWindowSummary(currentTimeFormatted);
-        return;
-    }
-
     setActiveWindowSummary(currentTimeFormatted);
 }
 
-bool isInsideAnyArmedWindow(const String& currentTime, const ScheduleSlot scheduleSlots[], int slotCount) {
-    for (int slotIndex = 0; slotIndex < slotCount; slotIndex++) {
-        if (!scheduleSlots[slotIndex].enabled) continue;
-        if (isInsideArmedWindow(currentTime, String(scheduleSlots[slotIndex].arm), String(scheduleSlots[slotIndex].disarm))) {
+bool isInsideAnyArmedWindow(const String& currentTime) {
+    for (int slotIndex = 0; slotIndex < activeScheduleWindowCount; slotIndex++) {
+        if (isInsideActiveScheduleWindow(currentTime, slotIndex)) {
             return true;
         }
     }
@@ -770,7 +817,7 @@ void updateLcdStatus() {
         ipInfo = WiFi.localIP().toString();
     }
 
-    lcdPrintLine(0, "Ver: " + String(FW_VERSION));
+    lcdPrintLine(0, "FW " + String(FW_VERSION).substring(1));
     lcdPrintLine(1, "IP: " + ipInfo);
     lcdPrintLine(2, "Hora: " + currentTimeFormatted);
 
@@ -1642,12 +1689,16 @@ void setup() {
     Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
     //lcd.begin();
     lcd.init();
-    requestLcdBacklight(15000);
+    // Evita exibir o conteúdo preservado pelo LCD durante a inicialização.
+    lcd.noBacklight();
+    lcd.noDisplay();
     lcd.clear();
-    lcdPrintLine(0, "Versao: " + String(FW_VERSION));
-    lcdPrintLine(1, "Alarme Setor");
-    lcdPrintLine(2, "I2C SDA:21 SCL:23");
+    lcdPrintLine(0, "FW " + String(FW_VERSION));
+    lcdPrintLine(1, "Wi-Fi: procurando");
+    lcdPrintLine(2, "Rede salva / portal");
     lcdPrintLine(3, "Aguarde Wi-Fi...");
+    lcd.display();
+    requestLcdBacklight(15000);
 
     // Configuração de Pinos de ENTRADA 
     pinMode(REED1_PIN, INPUT_PULLUP);
@@ -1967,7 +2018,7 @@ void loop() {
         updateRelayWeeklySchedules(currentTimeFormatted);
         updateLcdStatus();
 
-        bool insideArmedWindow = isInsideAnyArmedWindow(currentTimeFormatted, activeScheduleWindows, activeScheduleWindowCount);
+        bool insideArmedWindow = isInsideAnyArmedWindow(currentTimeFormatted);
 
         if (!scheduleStateInitialized) {
             scheduleStateInitialized = true;

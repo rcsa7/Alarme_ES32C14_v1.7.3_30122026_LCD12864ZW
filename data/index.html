@@ -481,7 +481,7 @@
 
       <div class="panel">
         <h2>Configuracao Base (Fallback)</h2>
-        <div class="tiny">Usada quando nao houver regra ativa de semana/mes para a data atual.</div>
+        <div class="tiny">Ultima prioridade: usada somente quando nao houver regra semanal aplicavel nem janela mensal habilitada para a data. Uma regra semanal ou mensal habilitada pode bloquear esta base mesmo fora do horario da janela.</div>
         <form id="cfg-form" action="/api/config/update" method="POST">
           <label for="arm_time">Hora de Armar</label>
           <input type="time" id="arm_time" name="arm_time" required />
@@ -544,7 +544,7 @@
             </table>
           </div>
         </details>
-        <div class="tiny">Regra mensal tem prioridade sobre semanal no mesmo dia.</div>
+        <div class="tiny"><strong>Prioridade: 1) Semanal; 2) Mensal; 3) Base (fallback).</strong> Basta haver uma janela habilitada para hoje na semana para a semanal controlar o dia inteiro, mesmo fora dos horarios. Sem regra semanal aplicavel, uma janela mensal habilitada para o dia do mes controla o dia inteiro e bloqueia a base. A base so vale sem regra semanal e sem janela mensal habilitada. A janela semanal noturna comeca no dia configurado e pode continuar na madrugada seguinte.</div>
         <button id="save-schedule-btn" class="btn btn-save" type="button">Salvar Agendamento Semana e Mes</button>
       </div>
 
@@ -566,7 +566,7 @@
 
       <div class="panel">
         <h2>Funcoes Rapidas de Agenda</h2>
-        <div class="tiny">Use para preencher a semana e o mes inteiro com horarios em poucos cliques.</div>
+        <div class="tiny">Use para preencher os campos dos dias escolhidos. Estes botoes nao criam uma agenda separada nem salvam automaticamente. Clique em Salvar Agendamento para gravar; na execucao, semanal tem prioridade sobre mensal, que tem prioridade sobre a base.</div>
 
         <div class="row">
           <div>
