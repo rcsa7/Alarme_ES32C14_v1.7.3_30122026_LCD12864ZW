@@ -1,10 +1,10 @@
 # Manual Técnico de Programação - Alarme de Setor ESP32
 
-**Firmware documentado:** `v1.6.9_241026_md4`
+**Firmware documentado:** `v1.7.3_26122026`
 **Plataforma:** ESP32 Dev Module  
 **Framework:** Arduino  
 **Ambiente de desenvolvimento:** Visual Studio Code + PlatformIO  
-**Data desta documentação:** 12/09/2026
+**Última revisão desta documentação:** 26/12/2026
 
 ## 1. Objetivo deste manual
 
@@ -22,7 +22,7 @@ O documento é destinado à manutenção, diagnóstico e evolução do código. 
 flowchart LR
     S[Sensores e botões] -->|GPIO| F[Firmware C++ no ESP32]
     F -->|GPIO e PWM| A[Relés e LEDs]
-    F -->|I2C| L[LCD 20x4]
+    F -->|I2C| L[OLED SH1106 128x64]
     F <-->|JSON no SPIFFS| P[Configurações persistentes]
     F <-->|NTP via UDP| N[Servidor de horário]
     F -->|HTTP porta 80| W[Painel HTML, CSS e JavaScript]
@@ -54,7 +54,7 @@ Os arquivos da pasta `data/` não são compilados dentro do firmware. Eles são 
 
 Arquivo principal: `src/main.cpp`.
 
-C++ é a linguagem de programação do firmware. Ela controla GPIOs, relés, sensores, temporizadores, rede, servidor HTTP, LCD, persistência e regras do alarme. O framework Arduino fornece as funções conhecidas `setup()` e `loop()` e APIs como `pinMode()`, `digitalRead()`, `digitalWrite()` e `millis()`.
+C++ é a linguagem de programação do firmware. Ela controla GPIOs, relés, sensores, temporizadores, rede, servidor HTTP, OLED, persistência e regras do alarme. O framework Arduino fornece as funções conhecidas `setup()` e `loop()` e APIs como `pinMode()`, `digitalRead()`, `digitalWrite()` e `millis()`.
 
 Recursos de C++ usados no projeto:
 
@@ -63,7 +63,7 @@ Recursos de C++ usados no projeto:
 - vetores para setores e agendas;
 - estruturas (`struct`) para agrupar dados;
 - funções para dividir responsabilidades;
-- objetos de bibliotecas, como `WebServer`, `NTPClient` e `LiquidCrystal_I2C`;
+- objetos de bibliotecas, como `WebServer`, `NTPClient` e `U8g2`;
 - funções lambda nos eventos do OTA;
 - referências, por exemplo `String&`, para alterar um valor recebido.
 
@@ -142,7 +142,7 @@ A plataforma `espressif32` não está fixada em uma versão no arquivo atual. A 
 | WiFiManager | `^2.0.17` | Conexão Wi-Fi e portal de configuração em modo AP. |
 | NTPClient | `^3.2.1` | Obtenção da hora pela rede. |
 | ArduinoJson | `^6.21.5` | Leitura e geração de JSON. |
-| LiquidCrystal_I2C | `^1.1.4` | Controle do display LCD 20x4 via I2C. |
+| U8g2 | `^2.35.30` | Controle do OLED SH1106 128x64 via I2C. |
 
 O símbolo `^` permite atualizações compatíveis dentro da mesma versão principal.
 
@@ -160,7 +160,7 @@ O símbolo `^` permite atualizações compatíveis dentro da mesma versão princ
 | `Ticker.h` | Pisca o LED durante conexão/configuração Wi-Fi. |
 | `SPIFFS.h` | Sistema de arquivos flash. |
 | `HTTPUpdateServer.h` | Página de atualização OTA em `/update`. |
-| `Wire.h` | Comunicação I2C com o LCD. |
+| `Wire.h` | Comunicação I2C com o OLED. |
 | `esp_system.h` | Motivo de reset e gerador aleatório do ESP32. |
 | `time.h` | Conversão do epoch NTP em dia da semana e do mês. |
 
@@ -182,6 +182,8 @@ O aplicativo usa Android Gradle Plugin `8.7.3`, Kotlin `1.9.24`, Java/JVM 17, `c
 | 2 | Saída | LED interno/status Wi-Fi | Conforme rotina de status |
 | 27 | Saída | Relé de pulso/teste | `HIGH` |
 | 14 | Saída | Relé do alarme/buzina | `HIGH` |
+| 12 | Saída | CH3: buzina auxiliar intermitente após cinco minutos e teste manual | `HIGH` |
+| 13 | Saída | CH4: agenda semanal independente e teste manual | `HIGH` |
 | 19 | Entrada pull-up | Sensor do setor 1 | `LOW` |
 | 18 | Entrada pull-up | Sensor do setor 2 | `LOW` |
 | 5 | Entrada pull-up | Botão físico ACK | `LOW` |
@@ -189,10 +191,10 @@ O aplicativo usa Android Gradle Plugin `8.7.3`, Kotlin `1.9.24`, Java/JVM 17, `c
 | 32 | PWM | Vermelho do LED RGB ânodo comum | PWM invertido |
 | 33 | PWM | Verde do LED RGB ânodo comum | PWM invertido |
 | 16 | PWM | Azul do LED RGB ânodo comum | PWM invertido |
-| 21 | I2C | SDA do LCD | Barramento I2C |
-| 23 | I2C | SCL do LCD | Barramento I2C |
+| 21 | I2C | SDA do OLED | Barramento I2C |
+| 23 | I2C | SCL do OLED | Barramento I2C |
 
-As entradas usam `INPUT_PULLUP`. Em repouso, o ESP32 lê `HIGH`; quando um contato fecha para GND, lê `LOW`. Os relés foram programados com lógica direta: `HIGH` aciona e `LOW` desliga.
+As entradas usam `INPUT_PULLUP`. O firmware interpreta os sensores em `HIGH` como normais e em `LOW` como violados. Ele não identifica diretamente a posição mecânica do contato: a interface chama `LOW` de `ABERTO/ACIONADO`. Para um botão ligado diretamente entre GPIO e GND, pressionar produz `LOW`. Os relés foram programados com lógica direta: `HIGH` aciona e `LOW` desliga.
 
 O `SW1` da placa é um DIP switch de quatro posições e não é um GPIO de entrada do firmware. Ele seleciona o modo das saídas analógicas multiplexadas `Vo1/Io1` e `Vo2/Io2`, associadas aos GPIO25 e GPIO26: `0-10 V` ou `0-20 mA`. A documentação disponível da placa não informa a combinação exata de `ON/OFF` de cada posição; essa configuração deve ser confirmada pela serigrafia ou pela tabela elétrica do fabricante. O botão de reset Wi-Fi do firmware é outro componente, ligado ao GPIO17.
 
@@ -239,7 +241,10 @@ O log é um buffer circular em RAM com capacidade para 40 eventos. Ao atingir o 
 | `alarmTriggered` | O latch do alarme foi acionado. |
 | `pulseActive` | O relé GPIO27 está em um pulso temporizado. |
 | `alarmTestActive` | O teste temporizado do relé GPIO14 está ativo. |
-| `relay12ScheduledActive` | O relé GPIO12 está dentro de uma janela semanal habilitada. |
+| `relay12ViolationPending` | Há uma violação aguardando reconhecimento ou desarmamento, inclusive após o auto-reset do GPIO14. |
+| `relay12AlarmActive` | A buzina auxiliar GPIO12 foi acionada após cinco minutos. |
+| `relay12ViolationTime` | Instante da primeira violação pendente; novos disparos não reiniciam a contagem. |
+| `relay12CycleTime` / `relay12BlinkState` | Instante e fase do ciclo intermitente independente do CH3. |
 | `relay13ScheduledActive` | O relé GPIO13 está dentro de uma janela semanal habilitada. |
 | `violatedSector` | Primeiro setor considerado no disparo atual. |
 | `sectorViolated[]` | Memória dos setores que violaram durante o disparo. |
@@ -283,7 +288,7 @@ A conversão para o hardware usa PWM invertido porque o LED é de ânodo comum. 
 
 | Método | Responsabilidade |
 |---|---|
-| `configModeCallback()` | Registra a entrada no portal Wi-Fi e atualiza LED/LCD. |
+| `configModeCallback()` | Registra a entrada no portal Wi-Fi e atualiza LED/OLED. |
 | `saveConfigCallback()` | Marca a configuração para persistência. |
 | `generateRandomSecret()` | Cria uma senha aleatória com `esp_random()`. |
 | `ensureCredentialNotEmpty()` | Preenche uma credencial vazia. |
@@ -310,7 +315,7 @@ Na versão documentada, painel e OTA web são forçados para `admin/admin`. A se
 | `isInsideActiveScheduleWindow()` | Aplica o cálculo semanal isolado ou o cálculo original mensal/base. |
 | `dayHasEnabledSlots()` | Verifica se o dia possui alguma janela habilitada. |
 | `copyDayToActiveSchedule()` | Copia as janelas habilitadas para a agenda ativa. |
-| `setActiveWindowSummary()` | Escolhe os horários apresentados no painel/LCD. |
+| `setActiveWindowSummary()` | Escolhe o resumo de horários publicado na API e apresentado no painel. |
 | `getCurrentDateParts()` | Obtém dia da semana e dia do mês pelo epoch NTP. |
 | `selectActiveSchedule()` | Aplica prioridade semanal, mensal e fallback, incluindo continuações semanais. |
 | `isInsideAnyArmedWindow()` | Testa as até seis janelas selecionadas. |
@@ -328,17 +333,21 @@ Uma janela comum, por exemplo 08:00 a 18:00, usa a condição `agora >= início 
 | `getViolatedCount()` | Conta setores violados no ciclo atual. |
 | `getViolationOrderText()` | Ordena setores pelo instante de violação. |
 
-Os dois últimos métodos existem no código atual, mas não são chamados pelas rotas nem pelo ciclo principal.
+`getViolatedCount()` é chamado por `handleStatusAPI()` para publicar `violated_count`. `getViolationOrderText()` existe, mas não é chamado pelas rotas nem pelo ciclo principal.
 
-### 9.6 LCD
+### 9.6 OLED
 
 | Método | Responsabilidade |
 |---|---|
-| `lcdPrintLine()` | Escreve uma linha com no máximo 20 caracteres e limpa o restante. |
-| `showTemporaryLcdLine3()` | Mostra uma mensagem temporária na quarta linha. |
-| `requestLcdBacklight()` | Mantém o backlight ligado por uma duração. |
-| `applyLcdBacklightPolicy()` | Liga o backlight em eventos e o desliga fora deles. |
-| `updateLcdStatus()` | Exibe versão, IP, hora e estado/violação. |
+| `oledPrintLine()` | Escreve uma linha no OLED, limpa a faixa ocupada pela linha e atualiza o buffer. |
+| `showTemporaryOledLine3()` | Mostra uma mensagem temporária na quarta linha por 3 segundos. |
+| `requestOledPower()` | Mantém o OLED ligado pela duração solicitada; o padrão é 15 segundos. |
+| `applyOledPowerPolicy()` | Liga o OLED em eventos críticos ou retenção ativa e entra em economia de energia fora deles. |
+| `updateOledStatus()` | Exibe versão, IP, hora e estado/violação no OLED. |
+
+No `setup()`, o firmware consulta `0x3C` e `0x3D`, nessa ordem, usando o primeiro endereço que responder. Somente então cria `U8G2_SH1106_128X64_NONAME_F_HW_I2C`. Se nenhum responder, registra a falha e mantém `oled == nullptr`; as rotinas de escrita e economia de energia ignoram o OLED ausente. Essa consulta detecta resposta I2C, não confirma visualmente os caracteres.
+
+O OLED acompanha `pulseActive`, `alarmTestActive`, `alarmTriggered`, `wifiConfigPortalActive` e a retenção temporária definida por `OLED_POWER_HOLD_MS`. No estado normal, a retenção é de 15 segundos. `relay12AlarmActive` não integra essa política nem a prioridade do RGB: CH3 sozinho não mantém o painel ligado nem indicação local exclusiva.
 
 ### 9.7 Persistência
 
@@ -353,7 +362,13 @@ O suporte ao formato antigo permite carregar um dia com apenas `enabled`, `arm_t
 
 | Método | Responsabilidade |
 |---|---|
-| `performAlarmAcknowledge()` | Silencia o relé, limpa o latch e trata sensores ainda ativos. |
+| `performAlarmAcknowledge()` | Silencia GPIO14, cancela contagem/alarme automático CH3, limpa violações e trata sensores ainda ativos sem desarmar. |
+| `startRelay12ViolationTimer()` | Memoriza o início da primeira violação ainda pendente. |
+| `updateRelay12Violation()` | Inicia CH3 após 300 s e alterna sua fase usando os tempos do ciclo do GPIO14. |
+| `resetRelay12Violation()` | Cancela contagem/alarme automático CH3, preservando um eventual teste manual. |
+| `applyAuxRelayOutputs()` | Combina teste manual com a fase automática do CH3 e a agenda do CH4. |
+| `handleAuxRelayTest()` | Inicia teste contínuo de um relé auxiliar pelo tempo `pulseDurationMs`. |
+| `handleRelay12Test()` / `handleRelay13Test()` | Expõem os testes autenticados de CH3 e CH4. |
 | `handleManualPulse()` | Inicia pulso GPIO27 sem alterar o estado armado. |
 | `handleSectorTest()` | Lê um setor sob demanda sem disparar o alarme. |
 | `handleManualAlarmTest()` | Aciona GPIO14 pela duração configurada do teste, se não houver alarme. |
@@ -380,20 +395,20 @@ As páginas de emergência incorporadas ao C++ permitem diagnosticar um upload S
 A função `setup()` roda uma única vez após ligar ou reiniciar o ESP32:
 
 1. Inicia a serial em 115200 bit/s e registra o motivo do boot.
-2. Inicia I2C e LCD 20x4 no endereço `0x27`.
+2. Inicia I2C em SDA=21/SCL=23 e detecta o OLED SH1106 em `0x3C` ou `0x3D`; registra ausência se nenhum responder.
 3. Configura sensores e botões como `INPUT_PULLUP`.
 4. Configura relés e LEDs como saídas e os coloca em estado seguro.
 5. Configura três canais PWM de 5 kHz e 8 bits para o RGB.
 6. Monta o SPIFFS; se necessário, tenta formatar e reiniciar.
 7. Inicializa agendas padrão e carrega `/config.json` e `/auth.json`.
-8. Tenta conectar ao Wi-Fi com WiFiManager.
-9. Se não houver rede salva, disponibiliza o AP `Alarme_Setor_ESP32`.
-10. Durante o portal, continua avisando no LCD se algum sensor estiver ativo.
+8. Tenta conectar ao Wi-Fi com WiFiManager, com limite de 15 segundos para a tentativa inicial.
+9. Se não houver rede salva, disponibiliza o AP `Alarme_ES32C14_v1.7.3_Oled`.
+10. Durante o portal, continua avisando no OLED se algum sensor estiver ativo.
 11. Reinicia após 120 segundos sem conseguir conexão.
 12. Inicia mDNS, OTA LAN, NTP, OTA web e servidor HTTP.
-13. Registra as rotas, inicia o servidor e atualiza LCD/RGB.
+13. Registra as rotas, inicia o servidor e atualiza OLED/RGB.
 
-A espera pela conexão Wi-Fi é bloqueante durante o boot, mas chama `wifiManager.process()` e verifica sensores. A lógica normal do alarme só começa após a conexão.
+A espera pela conexão Wi-Fi é bloqueante durante o boot. A tentativa inicial do WiFiManager é limitada a 15 segundos; sem conexão, o portal é processado em modo não bloqueante durante a espera, enquanto o firmware verifica sensores. A lógica normal do alarme só começa após a conexão.
 
 ## 11. Ciclo principal em `loop()`
 
@@ -404,20 +419,20 @@ flowchart TD
     A[Início do loop] --> B[Atender OTA e cliente HTTP]
     B --> C[Verificar botão reset Wi-Fi]
     C --> D[Aplicar debounce e ACK físico]
-    D --> E[Atualizar LED armado]
-    E --> F[Encerrar teste temporizado]
+    D --> F[Encerrar testes temporizados dos reles]
     F --> G[Normalizar sensores após ACK]
     G --> H[Detectar e memorizar violações]
     H --> I[Alternar relé do alarme ou aplicar timeout]
-    I --> J{Passou 1 segundo?}
-    J -->|Sim| K[Salvar, atualizar NTP, agenda e LCD]
+    I --> Aux[Atualizar contagem e intermitencia do CH3]
+    Aux --> J{Passou 1 segundo?}
+    J -->|Sim| K[Salvar, atualizar NTP, agenda e OLED]
     K --> L[Tratar entrada/saída da janela e pulso]
     J -->|Não| M[Atualizar RGB]
     L --> M
     M --> A
 ```
 
-O funcionamento normal usa temporização cooperativa com `millis()`. Assim, o processador não fica parado esperando um relé terminar. O pulso, a intermitência, o teste e o backlight guardam o instante inicial e são encerrados em passagens posteriores do `loop()`.
+O funcionamento normal usa temporização cooperativa com `millis()`. Assim, o processador não fica parado esperando um relé terminar. O pulso, a intermitência, o teste e a energia do OLED guardam o instante inicial e são encerrados em passagens posteriores do `loop()`.
 
 Exceções bloqueantes explícitas:
 
@@ -430,27 +445,46 @@ Exceções bloqueantes explícitas:
 ```mermaid
 stateDiagram-v2
     [*] --> Desarmado
-    Desarmado --> Armado: entra na janela ou pulso manual
+    Desarmado --> Armado: entra na janela agendada
     Armado --> Disparado: sensor em LOW
     Disparado --> AguardandoNormalizacao: ACK com sensor ativo
     Disparado --> Armado: ACK com sensores normais
     Disparado --> Armado: timeout automático
     AguardandoNormalizacao --> Armado: todos os sensores em HIGH
     Armado --> Desarmado: sai da janela agendada
+    Disparado --> Desarmado: sai da janela agendada
     AguardandoNormalizacao --> Desarmado: sai da janela agendada
 ```
 
 Quando ocorre um disparo, `alarmTriggered` funciona como latch: mesmo que o sensor volte ao normal, o alarme continua seu ciclo até ACK ou timeout. O relé GPIO14 alterna entre ligado e desligado usando `cycle_on` e `cycle_off`.
+
+O diagrama representa o alarme principal; o CH3 possui estado independente, que pode continuar após esse timeout. O pulso manual GPIO27 não arma nem desarma o estado lógico.
 
 Limites aplicados pelo firmware:
 
 | Parâmetro | Mínimo | Máximo | Padrão |
 |---|---:|---:|---:|
 | Pulso GPIO27 | 1 s | 60 s | 5 s |
-| Relé ligado no ciclo | 100 ms | 5000 ms | 500 ms |
-| Relé desligado no ciclo | 100 ms | 5000 ms | 500 ms |
-| Timeout do disparo real | 10 s | 7200 s | 120 s |
+| GPIO14 e CH3 ligados no ciclo | 100 ms | 5000 ms | 500 ms |
+| GPIO14 e CH3 desligados no ciclo | 100 ms | 5000 ms | 500 ms |
+| Timeout do disparo real | 10 s | 7200 s | 300 s |
 | Teste manual GPIO14 | 1 s | 7200 s | 2 s |
+
+### 12.1 Locais de ajuste dos tempos
+
+Em `src/main.cpp`, os valores iniciais são:
+
+```cpp
+long alarmCycleDurationMs = 500;
+long alarmCycleIntervalMs = 500;
+long alarmTimeoutMs = 300000;
+long alarmTestDurationMs = 2000;
+const unsigned long RELAY12_ALARM_DELAY_MS = 5UL * 60UL * 1000UL;
+```
+
+`alarmTimeoutMs` controla somente o auto-reset do GPIO14. `RELAY12_ALARM_DELAY_MS` controla o atraso do CH3 desde a primeira violação e não é configurável pela web. Os tempos de ciclo são compartilhados, mas cada relé usa seu próprio instante e fase.
+
+`loadConfig()` substitui os valores iniciais pelos persistidos em `/config.json`. O painel envia `alarm_timeout_s` e `timeout_s` em segundos; `cycle_on` e `cycle_off` são enviados em milissegundos. Para alterar um equipamento já configurado, salve os parâmetros pelo painel; recompilar o padrão não substitui os valores persistidos.
 
 ## 13. Funcionamento da agenda
 
@@ -498,19 +532,25 @@ No `loop()`, o resultado atual é comparado com `previousInsideArmedWindow`:
 
 ### 13.3 Configuração pela interface web e salvamento
 
-O painel obtém as regras por `GET /api/config`. O JavaScript monta as tabelas semanal, mensal e as tabelas independentes de GPIO12/GPIO13. Cada dia da agenda do alarme possui até três itens `{enabled, arm_time, disarm_time}`. Os atalhos de preenchimento alteram os campos HTML no navegador, mas não enviam nem salvam as alterações sozinhos.
+O painel obtém as regras por `GET /api/config`. O JavaScript monta as tabelas semanal, mensal e a tabela independente de GPIO13. Cada dia da agenda do alarme possui até três itens `{enabled, arm_time, disarm_time}`. Os atalhos de preenchimento alteram os campos HTML no navegador, mas não enviam nem salvam as alterações sozinhos.
 
-Ao clicar em **Salvar Agendamento Semana e Mes**, `collectSchedules()` monta o JSON e envia `POST /api/schedule` com autenticação de controle. `handleScheduleUpdateAPI()` exige os arrays `weekly`, `monthly`, `relay12_weekly` e `relay13_weekly`, valida os horários, sanitiza as regras e grava a configuração em `/config.json` no SPIFFS. O painel só deve considerar a operação concluída após confirmar sucesso; JSON ou horário inválido retorna erro HTTP.
+As tabelas mostram a hora do ESP32 em uma caixa destacada: no J1 de cada dia semanal e mensal, entre **Armar** e **Desarmar**, e em cada dia do CH4/GPIO13, entre **Ligar** e **Desligar**. O JavaScript preenche essas caixas com `current_time` de `/api/status`, atualizado a cada 2,5 segundos enquanto a página está visível. O valor é somente informativo e não faz parte do JSON enviado ao salvar as agendas.
+
+Ao clicar em **Salvar Agendamento Semana e Mes**, `collectSchedules()` monta o JSON e envia `POST /api/schedule` com autenticação de controle. `handleScheduleUpdateAPI()` exige os arrays `weekly`, `monthly` e `relay13_weekly`, valida os horários, sanitiza as regras e grava a configuração em `/config.json` no SPIFFS. O painel só deve considerar a operação concluída após confirmar sucesso; JSON ou horário inválido retorna erro HTTP.
 
 Os horários globais de fallback são editados em **Configuracao Base** e enviados separadamente por `POST /api/config/update`, usando **Salvar Configuracoes**. Salvar a configuração base não substitui as regras semanais/mensais; salvar a agenda não altera os horários globais de fallback.
 
 O indicador **Fonte Agenda** lê `schedule_source` de `/api/status`; ele confirma qual nível da hierarquia está sendo aplicado agora. A página não calcula a prioridade localmente: a decisão pertence ao firmware.
 
-### 13.4 Agendas semanais dos relés auxiliares
+### 13.4 Relés auxiliares
 
-`relay12_weekly_schedule` e `relay13_weekly_schedule` armazenam uma janela independente para cada dia da semana. Cada item possui `enabled`, `on_time` e `off_time`. Todos os itens são inicializados com `enabled = false`; portanto, GPIO12 e GPIO13 permanecem desligados até serem configurados na página web e salvos.
+O GPIO12 aciona a buzina auxiliar de forma intermitente cinco minutos após o primeiro disparo por violação, com os mesmos tempos ligado e desligado do GPIO14, mas em ciclo independente. A contagem continua após o auto-reset do GPIO14 e não é reiniciada por novos disparos. O ACK, físico ou pela web, cancela a contagem ou desliga o acionamento automático mesmo após o auto-reset; o desarmamento agendado também o cancela. O teste manual do GPIO12 continua independente.
 
-Dentro da janela, o firmware mantém o respectivo GPIO em `HIGH`; fora dela, mantém `LOW`. Cada relé combina a janela do dia atual com a continuação noturna da véspera, mas não participa da hierarquia semanal/mensal/fallback do alarme principal. O teste manual temporizado pode ligar o relé independentemente da agenda, sem alterar o estado de armamento do alarme.
+Com `alarm_timeout_s = 300`, o auto-reset do GPIO14 e o início do CH3 ocorrem 300 s após o primeiro disparo, sem somar os dois tempos. O CH3 não possui timeout automático próprio. Normalizar o sensor não cancela a contagem; mantê-lo em `LOW` pode causar novo disparo do GPIO14 após seu auto-reset.
+
+O estado auxiliar também é limpo na sincronização inicial e em um novo armamento agendado. Reiniciar perde a contagem, pois os estados ficam somente em RAM. Os testes manuais de CH3/CH4 duram `pulseDurationMs`, não iniciam a contagem e mantêm a saída em `HIGH` durante o teste. No CH3, o teste tem prioridade sobre a fase desligada do alarme automático.
+
+`relay13_weekly_schedule` armazena uma janela independente para cada dia da semana, inicialmente desativada. Cada item possui `enabled`, `on_time` e `off_time`. Dentro da janela, o firmware mantém o GPIO13 em `HIGH`; fora dela, mantém `LOW`, exceto durante o teste manual. A agenda combina a janela do dia atual com a continuação noturna da véspera, sem participar da hierarquia do alarme principal.
 
 O offset NTP está fixo em UTC-3 (`BRAZIL_UTC_OFFSET_SECONDS`). O código não aplica automaticamente horário de verão nem configuração de fuso pelo painel.
 
@@ -523,10 +563,13 @@ Armazena:
 - horários globais de armar e desarmar;
 - duração do pulso;
 - tempos ligado e desligado do ciclo do alarme;
-- timeout;
+- timeout do disparo GPIO14 e duração do teste manual GPIO14;
 - 7 dias da agenda semanal;
 - 31 dias da agenda mensal;
-- até 3 janelas em cada dia.
+- até 3 janelas em cada dia da agenda do alarme;
+- uma janela semanal por dia para o GPIO13 (`relay13_weekly_schedule`).
+
+A contagem e o acionamento do CH3 não são persistidos. Seu atraso é definido pela constante `RELAY12_ALARM_DELAY_MS`, não por uma chave do JSON.
 
 ### 14.2 `/auth.json`
 
@@ -555,6 +598,8 @@ O servidor roda na porta 80.
 | `GET /api/pulse` | Basic | Aciona o pulso GPIO27 sem alterar o armamento. |
 | `GET /api/test-sector?sector=1` | Basic | Lê um setor de 1 a 2. |
 | `GET /api/alarm-test` | Basic | Testa o relé GPIO14 pela duração configurada em `timeout_s`. |
+| `GET /api/relay12-test` | Basic | Testa CH3/GPIO12 pelo tempo `pulse_duration`. |
+| `GET /api/relay13-test` | Basic | Testa CH4/GPIO13 pelo tempo `pulse_duration`. |
 | `GET /api/ack` | Basic | Reconhece e silencia o alarme. |
 | `POST /api/config/update` | Basic | Salva parâmetros em formulário URL encoded. |
 | `POST /api/schedule` | Basic | Salva agenda em JSON. |
@@ -567,6 +612,10 @@ Exemplo resumido de `/api/status`:
   "current_time": "22:15:00",
   "alarm_triggered": false,
   "pulse_relay": false,
+  "alarm_relay": false,
+  "relay12_active": false,
+  "relay12_alarm_active": false,
+  "relay13_active": false,
   "alarm_armed": true,
   "reed1_active": false,
   "sector1_violated": false,
@@ -576,6 +625,8 @@ Exemplo resumido de `/api/status`:
   "schedule_source": "weekly"
 }
 ```
+
+`relay12_active` é a leitura instantânea do nível da saída GPIO12. `relay12_alarm_active` é o estado do alarme auxiliar, que permanece verdadeiro nas pausas do ciclo. Nenhum desses campos confirma fisicamente o contato do relé ou o som da buzina. O estado pendente da contagem anterior aos cinco minutos não é publicado nessa API.
 
 Resultados HTTP relevantes:
 
@@ -600,6 +651,8 @@ Ao abrir `index.html`, o JavaScript:
 5. Atualiza a interface após cada ação.
 
 A página de diagnóstico consulta `/api/diag` e `/api/events` a cada 3 segundos quando está visível.
+
+Na caixa **Setores**, o indicador `sector-relay12` mostra `CH3 (GPIO 12): ALARME ATIVO` enquanto `relay12_alarm_active` for verdadeiro. Sem alarme automático, mostra `ACIONADO` se `relay12_active` estiver verdadeiro, ou `DESLIGADO` caso contrário. O estado de alarme permanece destacado nas pausas da saída intermitente; o indicador separado de teste mostra apenas a saída instantânea.
 
 ### 16.2 Métodos JavaScript principais
 
@@ -705,17 +758,17 @@ Instale somente APK gerado a partir deste projeto ou recebido de uma fonte confi
 
 1. Conecte o celular à mesma rede Wi-Fi usada pelo ESP32.
 2. Abra o aplicativo **Alarme Setor**.
-3. Informe o IP mostrado no LCD do equipamento, por exemplo `192.168.1.50`.
+3. Informe o IP mostrado no OLED do equipamento, por exemplo `192.168.1.50`.
 4. Informe usuário `admin` e senha `admin`, conforme a configuração atual do firmware.
 5. Salve e aguarde o carregamento do painel.
 
 Se o ESP32 estiver no modo de configuração Wi-Fi:
 
-1. Conecte o celular à rede `Alarme_Setor_ESP32`.
+1. Conecte o celular à rede `Alarme_ES32C14_v1.7.3_Oled`.
 2. Use no aplicativo o atalho para `http://192.168.4.1`.
 3. Após o ESP32 entrar na rede definitiva, atualize o endereço salvo no menu de conexão do aplicativo.
 
-Se o painel não abrir, verifique se o celular e o ESP32 estão na mesma rede, confirme o IP no LCD e desative temporariamente os dados móveis caso o Android esteja desviando o acesso da rede Wi-Fi local.
+Se o painel não abrir, verifique se o celular e o ESP32 estão na mesma rede, confirme o IP no OLED e desative temporariamente os dados móveis caso o Android esteja desviando o acesso da rede Wi-Fi local.
 
 ### 17.5 Atualização ou reinstalação
 
@@ -753,7 +806,7 @@ Compila o firmware e suas bibliotecas.
 pio run --target uploadfs
 ```
 
-Envia `data/index.html` e `data/diag.html` ao SPIFFS. Deve ser feito quando essas páginas mudarem.
+Envia uma imagem completa gerada de `data/` ao SPIFFS. É necessário atualizar as páginas quando elas mudarem, mas `uploadfs` pode substituir `/config.json` e `/auth.json` criados em execução. Antes de usá-lo em um equipamento configurado, faça backup da partição e preserve esses arquivos na imagem de atualização, fora do repositório. Verifique agendas, temporizações e autenticação depois.
 
 ```powershell
 pio run --target upload
@@ -765,7 +818,7 @@ Envia o firmware compilado ao ESP32.
 pio device monitor --baud 115200
 ```
 
-Abre o monitor serial. O workspace também possui as tarefas `PIO: Upload FS (SPIFFS)`, `PIO: Upload Firmware` e `PIO: Upload Completo (FS + FW)`.
+Abre o monitor serial em um terminal interativo. O workspace também possui as tarefas `PIO: Upload FS (SPIFFS)`, `PIO: Upload Firmware` e `PIO: Upload Completo (FS + FW)`. A tarefa completa também substitui o SPIFFS; não é uma atualização incremental. Feche os monitores seriais antes da gravação para liberar a porta COM.
 
 Para compilar o APK de debug no Windows:
 
@@ -784,7 +837,7 @@ Saída esperada: `android-app/app/build/outputs/apk/debug/app-debug.apk`.
 4. Ao criar estado novo, defina como ele termina, é resetado e aparece no diagnóstico.
 5. Ao alterar configuração, atualize carregamento, validação, salvamento e API.
 6. Ao alterar resposta JSON, ajuste o JavaScript que a consome.
-7. Ao alterar `data/*.html`, execute `uploadfs`; compilar somente o firmware não atualiza o painel.
+7. Ao alterar `data/*.html`, atualize também o SPIFFS preservando os arquivos de configuração; compilar somente o firmware não atualiza o painel.
 8. Teste boot, perda de rede, sensores, ACK, timeout, mudança de agenda, OTA e reinício.
 9. Observe o monitor serial e `/diag` para confirmar memória, horário e eventos.
 10. Atualize este manual e o manual de funcionamento quando o comportamento mudar.
@@ -799,7 +852,11 @@ Saída esperada: `android-app/app/build/outputs/apk/debug/app-debug.apk`.
 | Cada sensor armado | Latch ativa, setor é memorizado e GPIO14 alterna. |
 | ACK com sensor normal | Silencia e permite um novo disparo. |
 | ACK com sensor ativo | Silencia e espera todos normalizarem. |
-| Timeout | Silencia automaticamente mantendo o sistema armado. |
+| Timeout GPIO14 | Silencia somente GPIO14, mantendo o sistema armado e a contagem/alarme CH3. |
+| Violação única, sensor normalizado e timeout GPIO14 de 300 s | GPIO14 alterna por 300 s; CH3 inicia intermitência aos 300 s do primeiro disparo e continua até ACK/desarmamento. |
+| CH3 nas fases ligada e desligada | A caixa Setores mantém `ALARME ATIVO` nas duas fases. |
+| ACK antes dos cinco minutos | Cancela a contagem; CH3 não inicia por essa violação. |
+| Teste manual CH3/CH4 | Saída ligada por `pulse_duration`, sem iniciar contagem de violação. |
 | Entrada na agenda | Arma e gera um único pulso GPIO27. |
 | Saída da agenda | Desarma, limpa estados e gera um único pulso. |
 | Janela 22:00-06:00 | Permanece ativa através da meia-noite. |
@@ -807,7 +864,7 @@ Saída esperada: `android-app/app/build/outputs/apk/debug/app-debug.apk`.
 | Domingo 22:00-04:00; segunda 22:00-06:00 | Desarma segunda às 04:00 e arma novamente às 22:00. |
 | Continuação semanal sem regra no dia seguinte | A continuação prevalece até seu término; depois mensal/base volta a valer. |
 | Upload somente do firmware | Lógica muda; páginas SPIFFS permanecem antigas. |
-| Upload FS | As páginas novas aparecem após recarregar sem cache. |
+| Upload FS preservando configuração | As páginas novas aparecem após recarregar sem cache; agendas, tempos e credenciais permanecem iguais. |
 | Teste GPIO14 durante alarme | API responde conflito e não interfere no alarme. |
 | Botão Wi-Fi por 8 s | Apaga rede salva e reinicia. |
 
@@ -823,4 +880,4 @@ O sistema foi montado em camadas simples:
 - Kotlin/XML empacotam o painel como aplicativo Android;
 - PlatformIO e Gradle constroem os dois produtos.
 
-A principal característica da implementação é o uso de estados e temporizadores cooperativos no `loop()`. Isso permite que relés, sensores, agenda, servidor web, OTA, LCD e LEDs funcionem de forma coordenada sem depender de várias tarefas explícitas.
+A principal característica da implementação é o uso de estados e temporizadores cooperativos no `loop()`. Isso permite que relés, sensores, agenda, servidor web, OTA, OLED e LEDs funcionem de forma coordenada sem depender de várias tarefas explícitas.

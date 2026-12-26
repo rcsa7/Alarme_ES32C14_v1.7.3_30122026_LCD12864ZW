@@ -84,6 +84,10 @@
       grid-template-columns: repeat(3, minmax(180px, 1fr));
     }
 
+    .current-status-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
     .tile {
       border: 1px solid var(--line);
       border-radius: 12px;
@@ -111,6 +115,14 @@
       color: #0b3a6f;
       background: #e9f3ff;
     }
+
+    .weekday-sunday { color: #1e6f3b; background: #e6f4ea; border-color: #a8d5b5; }
+    .weekday-monday { color: #6f42c1; background: #f2ebfa; border-color: #d4c2ed; }
+    .weekday-tuesday { color: #a34b00; background: #fff0e0; border-color: #f0c79f; }
+    .weekday-wednesday { color: #00695c; background: #e0f2f1; border-color: #a6d7d2; }
+    .weekday-thursday { color: #b42318; background: #feeceb; border-color: #efb8b3; }
+    .weekday-friday { color: #7a5b00; background: #fff7db; border-color: #e8d58b; }
+    .weekday-saturday { color: #0f62fe; background: #e9f3ff; border-color: #a6c8ff; }
 
     .pill.ok { color: #fff; background: var(--ok); border-color: var(--ok); }
     .pill.danger { color: #fff; background: var(--danger); border-color: var(--danger); }
@@ -279,6 +291,26 @@
       background: #f8fbff;
     }
 
+    .window-item.weekly-schedule-window-first,
+    .window-item.monthly-schedule-window-first {
+      grid-template-columns: minmax(212px, 1fr) 92px minmax(212px, 1fr);
+      min-width: 546px;
+    }
+
+    .schedule-window-leading {
+      display: grid;
+      grid-template-columns: 40px 72px minmax(84px, 1fr);
+      align-items: center;
+    }
+
+    .window-item > .schedule-window-leading {
+      gap: 8px;
+    }
+
+    .weekly-schedule-window-first .schedule-current-time-box {
+      background: #fff3cd;
+    }
+
     .window-item b {
       font-size: 0.82rem;
       color: #1f3b66;
@@ -290,6 +322,28 @@
       color: var(--muted);
       font-weight: 700;
       justify-self: start;
+    }
+
+    .schedule-current-time-box {
+      padding: 5px 4px;
+      border: 2px solid #0f766e;
+      border-radius: 8px;
+      background: #ecfdf5;
+      text-align: center;
+    }
+
+    .schedule-current-time-box span {
+      display: block;
+      color: #0f766e;
+      font-size: 0.68rem;
+      white-space: nowrap;
+    }
+
+    .schedule-current-time-box strong {
+      color: #115e59;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 0.72rem;
+      white-space: nowrap;
     }
 
     .window-item > div {
@@ -431,8 +485,9 @@
     </header>
 
     <section class="content">
-      <div class="status-grid">
+      <div class="status-grid current-status-grid">
         <div class="tile">Hora Atual<div id="time-pill" class="pill">--:--:--</div></div>
+        <div class="tile">Dia da Semana<div id="weekday-pill" class="pill">--</div></div>
         <div class="tile">Sistema<div id="armed-pill" class="pill">DESARMADO</div></div>
         <div class="tile">Alarme<div id="alarm-pill" class="pill">NORMAL</div></div>
       </div>
@@ -448,6 +503,7 @@
         <div class="sector-row">
           <span class="sector" id="sector-1">Setor 1 (GPIO 19)</span>
           <span class="sector" id="sector-2">Setor 2 (GPIO 18)</span>
+          <span class="sector" id="sector-relay12" aria-live="polite">CH3 (GPIO 12): --</span>
         </div>
       </div>
 
@@ -549,14 +605,14 @@
       </div>
 
       <div class="panel">
-        <h2>Agendamento dos Relés GPIO12 e GPIO13</h2>
+        <h2>Agendamento do Relé CH4 (GPIO13)</h2>
         <details>
           <summary>Mostrar agendamento dos reles</summary>
-          <div class="tiny">As agendas dos relés começam desativadas. Marque os dias, defina os horários e clique em Salvar Agendamento.</div>
+          <div class="tiny">A agenda do relé CH4 começa desativada. Marque os dias, defina os horários e clique em Salvar Agendamento.</div>
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Dia</th><th>GPIO12 ativo</th><th>Ligar</th><th>Desligar</th><th>GPIO13 ativo</th><th>Ligar</th><th>Desligar</th></tr>
+                <tr><th>Dia</th><th>CH4 (GPIO13) ativo</th><th>Ligar</th><th>Hora atual</th><th>Desligar</th></tr>
               </thead>
               <tbody id="relay-weekly-body"></tbody>
             </table>
@@ -607,6 +663,15 @@
     const MAX_WINDOWS_PER_DAY = 3;
     let authHeader = '';
     const WEEK_DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab'];
+    const WEEKDAY_COLOR_CLASSES = {
+      'domingo': 'weekday-sunday',
+      'segunda-feira': 'weekday-monday',
+      'terça-feira': 'weekday-tuesday',
+      'quarta-feira': 'weekday-wednesday',
+      'quinta-feira': 'weekday-thursday',
+      'sexta-feira': 'weekday-friday',
+      'sábado': 'weekday-saturday'
+    };
 
     function readStoredCredential(key, fallback) {
       const params = new URLSearchParams(window.location.search);
@@ -684,6 +749,14 @@
       if (kind) el.classList.add(kind);
     }
 
+    function setWeekdayPill(weekday) {
+      const el = document.getElementById('weekday-pill');
+      el.textContent = weekday || '--';
+      Object.values(WEEKDAY_COLOR_CLASSES).forEach(className => el.classList.remove(className));
+      const colorClass = WEEKDAY_COLOR_CLASSES[weekday];
+      if (colorClass) el.classList.add(colorClass);
+    }
+
     function safeTime(value, fallback) {
       const txt = String(value || fallback || '00:00:00');
       return txt.length >= 5 ? txt.slice(0, 5) : '00:00';
@@ -716,18 +789,45 @@
     }
 
     function scheduleWindowInputs(prefix, dayIdx, slotIdx, item) {
+      const isFirstScheduleWindow = (prefix === 'w' || prefix === 'm') && slotIdx === 0;
+      const isWeeklyFirst = prefix === 'w' && slotIdx === 0;
+      const isMonthlyFirst = prefix === 'm' && slotIdx === 0;
+      const centeredScheduleClass = isWeeklyFirst ? 'weekly-schedule-window-first' : 'monthly-schedule-window-first';
+      const enabledControl = `<label><input class="chk" type="checkbox" id="${prefix}-enabled-${dayIdx}-${slotIdx}" ${item.enabled ? 'checked' : ''}> Ativo</label>`;
+      const armControl = `
+        <div>
+          <span>Armar</span>
+          <input type="time" id="${prefix}-arm-${dayIdx}-${slotIdx}" value="${safeTime(item.arm_time, '22:00:00')}">
+        </div>`;
+      const currentTimeBox = isFirstScheduleWindow
+        ? `<div class="schedule-current-time-box"><span>Hora atual</span><strong id="schedule-current-time-${prefix}-${dayIdx}">--:--:--</strong></div>`
+        : '';
+      const disarmControl = `
+        <div>
+          <span>Desarmar</span>
+          <input type="time" id="${prefix}-disarm-${dayIdx}-${slotIdx}" value="${safeTime(item.disarm_time, '06:00:00')}">
+        </div>`;
+
+      if (isWeeklyFirst || isMonthlyFirst) {
+        return `
+          <div class="window-item ${centeredScheduleClass}">
+            <div class="schedule-window-leading">
+              <b>J${slotIdx + 1}</b>
+              ${enabledControl}
+              ${armControl}
+            </div>
+            ${currentTimeBox}
+            ${disarmControl}
+          </div>`;
+      }
+
       return `
-        <div class="window-item">
+        <div class="window-item ${isFirstScheduleWindow ? 'scheduled-window-first' : ''}">
           <b>J${slotIdx + 1}</b>
-          <label><input class="chk" type="checkbox" id="${prefix}-enabled-${dayIdx}-${slotIdx}" ${item.enabled ? 'checked' : ''}> Ativo</label>
-          <div>
-            <span>Armar</span>
-            <input type="time" id="${prefix}-arm-${dayIdx}-${slotIdx}" value="${safeTime(item.arm_time, '22:00:00')}">
-          </div>
-          <div>
-            <span>Desarmar</span>
-            <input type="time" id="${prefix}-disarm-${dayIdx}-${slotIdx}" value="${safeTime(item.disarm_time, '06:00:00')}">
-          </div>
+          ${enabledControl}
+          ${armControl}
+          ${currentTimeBox}
+          ${disarmControl}
         </div>`;
     }
 
@@ -764,27 +864,23 @@
       drawRelaySchedules(cfg);
     }
 
-    function relayScheduleRow(index, item12, item13) {
-      const relay12 = item12 || {};
+    function relayScheduleRow(index, item13) {
       const relay13 = item13 || {};
       return `<tr>
         <td>${WEEK_DAYS[index]}</td>
-        <td><input class="chk" type="checkbox" id="r12-enabled-${index}" ${relay12.enabled ? 'checked' : ''}></td>
-        <td><input type="time" id="r12-on-${index}" value="${safeTime(relay12.on_time, '08:00:00')}"></td>
-        <td><input type="time" id="r12-off-${index}" value="${safeTime(relay12.off_time, '18:00:00')}"></td>
         <td><input class="chk" type="checkbox" id="r13-enabled-${index}" ${relay13.enabled ? 'checked' : ''}></td>
         <td><input type="time" id="r13-on-${index}" value="${safeTime(relay13.on_time, '08:00:00')}"></td>
+        <td><div class="schedule-current-time-box"><span>Hora atual</span><strong id="relay-current-time-${index}">--:--:--</strong></div></td>
         <td><input type="time" id="r13-off-${index}" value="${safeTime(relay13.off_time, '18:00:00')}"></td>
       </tr>`;
     }
 
     function drawRelaySchedules(cfg) {
-      const relay12 = Array.isArray(cfg.relay12_weekly_schedule) ? cfg.relay12_weekly_schedule : [];
       const relay13 = Array.isArray(cfg.relay13_weekly_schedule) ? cfg.relay13_weekly_schedule : [];
       const body = document.getElementById('relay-weekly-body');
       body.innerHTML = '';
       for (let index = 0; index < 7; index++) {
-        body.insertAdjacentHTML('beforeend', relayScheduleRow(index, relay12[index], relay13[index]));
+        body.insertAdjacentHTML('beforeend', relayScheduleRow(index, relay13[index]));
       }
     }
 
@@ -824,15 +920,8 @@
         });
       }
 
-      const relay12_weekly = [];
       const relay13_weekly = [];
       for (let index = 0; index < 7; index++) {
-        relay12_weekly.push({
-          day_index: index,
-          enabled: document.getElementById(`r12-enabled-${index}`).checked,
-          on_time: document.getElementById(`r12-on-${index}`).value,
-          off_time: document.getElementById(`r12-off-${index}`).value
-        });
         relay13_weekly.push({
           day_index: index,
           enabled: document.getElementById(`r13-enabled-${index}`).checked,
@@ -841,7 +930,7 @@
         });
       }
 
-      return { weekly, monthly, relay12_weekly, relay13_weekly };
+      return { weekly, monthly, relay13_weekly };
     }
 
     function getQuickTimes() {
@@ -919,7 +1008,7 @@
       document.getElementById('cycle_on').value = cfg.cycle_on || 500;
       document.getElementById('cycle_off').value = cfg.cycle_off || 500;
       document.getElementById('timeout_s').value = cfg.timeout_s || 2;
-      document.getElementById('alarm_timeout_s').value = cfg.alarm_timeout_s || 120;
+      document.getElementById('alarm_timeout_s').value = cfg.alarm_timeout_s || 300;
       updateDurationPreviews();
       drawSchedules(cfg);
       document.getElementById('fw-version-pill').textContent = 'FW: ' + (cfg.fw_version || '--');
@@ -932,6 +1021,19 @@
     async function updateStatus() {
       const d = await fetch('/api/status').then(r => r.json());
       setPill('time-pill', d.current_time || '--:--:--');
+      setWeekdayPill(d.weekday);
+      for (let dayIdx = 0; dayIdx < 7; dayIdx++) {
+        const currentTime = document.getElementById(`schedule-current-time-w-${dayIdx}`);
+        if (currentTime) currentTime.textContent = d.current_time || '--:--:--';
+      }
+      for (let dayIdx = 0; dayIdx < 31; dayIdx++) {
+        const currentTime = document.getElementById(`schedule-current-time-m-${dayIdx}`);
+        if (currentTime) currentTime.textContent = d.current_time || '--:--:--';
+      }
+      for (let dayIdx = 0; dayIdx < 7; dayIdx++) {
+        const currentTime = document.getElementById(`relay-current-time-${dayIdx}`);
+        if (currentTime) currentTime.textContent = d.current_time || '--:--:--';
+      }
       setPill('armed-pill', d.alarm_armed ? 'ARMADO' : 'DESARMADO', d.alarm_armed ? 'ok' : '');
       setPill('alarm-pill', d.alarm_triggered ? 'ATIVO' : 'NORMAL', d.alarm_triggered ? 'danger' : '');
       setPill('source-pill', d.schedule_source || 'fallback');
@@ -940,6 +1042,11 @@
 
       document.getElementById('sector-1').classList.toggle('violated', !!d.sector1_violated && !!d.alarm_triggered);
       document.getElementById('sector-2').classList.toggle('violated', !!d.sector2_violated && !!d.alarm_triggered);
+      const relay12Indicator = document.getElementById('sector-relay12');
+      const relay12AlarmActive = !!d.relay12_alarm_active;
+      relay12Indicator.classList.toggle('violated', relay12AlarmActive || !!d.relay12_active);
+      relay12Indicator.textContent = 'CH3 (GPIO 12): ' +
+        (relay12AlarmActive ? 'ALARME ATIVO' : d.relay12_active ? 'ACIONADO' : 'DESLIGADO');
 
       // Painel de teste de setores (leitura crua, independente do alarme)
       const rawStates = [

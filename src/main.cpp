@@ -1,50 +1,58 @@
 /*
- * Alarme de Setor e Pulso para ESP32 (v1.6.9_241026_md4)
+ * Alarme de Setor e Pulso para ESP32 (v1.7.3_26122026)
  *
  * Resumo:
  * - Relé de pulso/teste em GPIO27.
- * - Relé de alarme em GPIO14.
+ * - Relé de alarme intermitente em GPIO14, auto-reset padrão de 300 s.
+ * - CH3/GPIO12: buzina auxiliar intermitente após 300 s da primeira violação.
+ * - CH4/GPIO13: relé com agenda semanal independente.
  * - Sensores de setor em GPIO19 e GPIO18.
  * - Botão físico ACK em GPIO5 e reset Wi-Fi em GPIO17.
  * - LED RGB local em GPIO32, GPIO33 e GPIO16.
- * - LCD I2C 20x4 em SDA=21 e SCL=23.
+ * - OLED I2C SH1106 128x64 em SDA=21 e SCL=23; detecção em 0x3C e 0x3D.
  *
  * Funcionalidades principais:
  * - Lógica de alarme com latch, intermitência e auto-reset.
  * - Interface web com atualização em tempo real.
  * - OTA web em /update.
- * - Agendamento semanal e mensal.
- * - Backlight do LCD acionado por evento.
+ * - Agendamento com prioridade semanal > mensal > fallback.
+ * - CH3 permanece em alarme até ACK ou reinicialização do estado pela agenda.
+ * - Testes manuais dos relés e dos setores.
+ * - Agendamento semanal do relé auxiliar em GPIO13.
+ * - OLED SH1106 acionado por evento e mantido ligado por até 15 s fora dos estados críticos.
  * - Monitoramento de 2 setores ativos.
  *
  * Funcionalidades:
  * - Relés separados, lógica latch/intermitente/auto-reset.
  * - Interface web: AJAX para atualização de hora/status em tempo real.
- * - Lógica: HIGH = liga (aciona); LOW = desliga (repouso).
+ * - Saídas dos relés: HIGH = liga; LOW = desliga. Entradas ativas em LOW.
  *   // GPIO27 - Relé do Pulso/Teste (Timer)
  *   // GPIO14 - Relé da Buzina de Alarme (Sensores)
+ *   // GPIO12 - Relé CH3: buzina auxiliar de alta potência sonora
+ *   // GPIO13 - Relé CH4: agenda semanal e teste manual
  *   // GPIO2  - LED de status da placa
- *   // GPIO19 - Sensor Setor 1
- *   // GPIO18 - Sensor Setor 2
- *   // GPIO5  - Botão físico de reconhecimento (NA, INPUT_PULLUP)
- *   // GPIO17 - Botão físico de reset Wi-Fi (NA, INPUT_PULLUP)
+ *   // GPIO19 - Sensor Setor 1 -IN1 ---REED SWITCH
+ *   // GPIO18 - Sensor Setor 2 -IN2----REED SWITCH
+ *   // GPIO5  - Botão físico de reconhecimento alarme (NA, INPUT_PULLUP) IN3
+ *   // GPIO17 - Botão físico de reset Wi-Fi (NA, INPUT_PULLUP) IN4
  *
  * // --- LED RGB ÂNODO COMUM (INDICAÇÃO LOCAL) ---
  *   // RGB_RED_PIN   32 // LED RED (FIO BRANCO)
  *   // RGB_GREEN_PIN 33 // LED GREEN (FIO PRETO)
  *   // RGB_BLUE_PIN  16 // LED BLUE (FIO VERDE)
  *
- * // --- CONFIGURAÇÃO DO LCD I2C ---
+ * // --- CONFIGURAÇÃO DO OLED I2C SH1106 ---
  *   // I2C_SDA_PIN = 21; // ESP32
  *   // I2C_SCL_PIN = 23; // ESP32
  *
- * // WIFI_AP_NAME = "Alarme_Setor_ESP32";
+ * // WIFI_AP_NAME = "Alarme_ES32C14_v1.7.3_Oled";
  * // WIFI_AP_PASSWORD = "password";
  *
- * // OTA ACESSO WEB - USUÁRIO: admin, SENHA: admin (FIXO)
+ * // OTA WEB (/update) - USUÁRIO: admin, SENHA: admin (FIXO)
+ * // OTA Arduino IDE - ACESSO POR SENHA LAN GERADA E PERSISTIDA
  */
 
-// --- MUDANÇAS CHAVE PARA ESP32 ---
+// --- DEPENDÊNCIAS ESP32 ---
 #include <Arduino.h>
 #include <WiFi.h>                     
 #include <ESPmDNS.h>                  
@@ -59,7 +67,7 @@
 #include <ArduinoJson.h>              
 #include <HTTPUpdateServer.h>         
 #include <Wire.h>
-#include <LiquidCrystal_I2C.h>
+#include <U8g2lib.h>
 #include <esp_system.h>
 #include <time.h>
 
@@ -69,15 +77,15 @@
 // PINOS DE SAÍDA (RELÉS)
 #define RELAY_PULSE_PIN 27              // GPIO27 - Relé do Pulso/Teste (Timer)
 #define RELAY_ALARM_PIN 14             // GPIO14 - Relé da Buzina de Alarme (Sensores)
-#define RELAY_CH3_PIN 12               // GPIO12 - Relé CH3: teste auxiliar
-#define RELAY_CH4_PIN 13               // GPIO13 - Relé CH4: teste auxiliar
+#define RELAY_CH3_PIN 12               // GPIO12 - CH3: buzina auxiliar intermitente e teste
+#define RELAY_CH4_PIN 13               // GPIO13 - CH4: agenda semanal e teste
 
-// PINOS DE ENTRADA (SENSORES E BOTÃO)
-#define REED1_PIN 19                    // GPIO19 - Sensor Setor 1
-#define REED2_PIN 18                    // GPIO18 - Sensor Setor 2
-// MUDANÇA AQUI: NOVO PINO PARA O BOTÃO ACK
-#define ACK_BUTTON_PIN 5                // GPIO5 - Botão Físico de Reconhecimento (NA, INPUT_PULLUP)
-#define WIFI_RESET_BUTTON_PIN 17        // GPIO17 - Botão físico de reset Wi-Fi (NA, INPUT_PULLUP)
+// PINOS DE ENTRADA (SENSORES E BOTÕES, ATIVOS EM LOW)
+#define REED1_PIN 19                    // GPIO19 - Sensor Setor 1 --IN1
+#define REED2_PIN 18                    // GPIO18 - Sensor Setor 2 --IN2
+// BOTÃO FÍSICO DE ACK
+#define ACK_BUTTON_PIN 5                // GPIO5 --IN3 Botão Físico de Reconhecimento ALARME (NA, INPUT_PULLUP)
+#define WIFI_RESET_BUTTON_PIN 17        // GPIO17-- IN4 Botão físico de reset Wi-Fi (NA, INPUT_PULLUP)
 
 const uint8_t SECTOR_COUNT = 2;
 const uint8_t SECTOR_PINS[SECTOR_COUNT] = {
@@ -87,11 +95,11 @@ const uint8_t SECTOR_PINS[SECTOR_COUNT] = {
 
 // --- LED RGB ÂNODO COMUM (INDICAÇÃO LOCAL) ---
 #define RGB_RED_PIN 32 // LED RED (FIO BRANCO)
-#define RGB_GREEN_PIN 33 // LED GRENN ( FIO PRETO)
-#define RGB_BLUE_PIN 16 // LED BLUE ( FIO VERDE)
+#define RGB_GREEN_PIN 33 // LED GREEN (FIO PRETO)
+#define RGB_BLUE_PIN 16 // LED BLUE (FIO VERDE)
 /*
  * Tabela de status do LED RGB (ordem de prioridade):
- * 1) Alarme disparado -> vermelho piscando
+ * 1) Alarme GPIO14 disparado -> vermelho piscando
  * 2) Pulso GPIO27 ativo -> verde piscando
  * 3) Teste do relé GPIO14 -> violeta piscando
  * 4) Sistema armado -> azul fixo
@@ -99,6 +107,7 @@ const uint8_t SECTOR_PINS[SECTOR_COUNT] = {
  *
  * Como o LED é de ânodo comum, o firmware inverte o PWM para obter a cor correta.
  * "Violeta" = vermelho + azul, "Amarelo" = vermelho + verde.
+ * O alarme auxiliar CH3 não possui indicação RGB própria.
  */
 const unsigned long RGB_BLINK_INTERVAL_MS = 400;
 const uint8_t RGB_PWM_BITS = 8;
@@ -106,18 +115,18 @@ const uint16_t RGB_PWM_FREQ_HZ = 5000;
 const uint8_t RGB_RED_CHANNEL = 0;
 const uint8_t RGB_GREEN_CHANNEL = 1;
 const uint8_t RGB_BLUE_CHANNEL = 2;
-// Amarelo desarmado (fixo): ajuste o verde para mais forte/suave
+// Valores do amarelo desarmado (vermelho + verde)
 const uint8_t DISARMED_YELLOW_RED_LEVEL = 255;
-const uint8_t DISARMED_YELLOW_GREEN_LEVEL = 200; // ajuste o brilho do led para ficar mais forte o amarelo
+const uint8_t DISARMED_YELLOW_GREEN_LEVEL = 200;
 
-// --- CONFIGURAÇÃO DO LCD I2C ---
-LiquidCrystal_I2C lcd(0x27, 20, 4);
-const int I2C_SDA_PIN = 21; // Padrão ESP32
+// --- CONFIGURAÇÃO DO OLED I2C SH1106 ---
+U8G2_SH1106_128X64_NONAME_F_HW_I2C* oled = nullptr;
+const int I2C_SDA_PIN = 21; // GPIO21 - Dados I2C
 const int I2C_SCL_PIN = 23; // GPIO23 - Clock I2C
 
-#define FW_VERSION "v1.6.9_241026_md4"
+#define FW_VERSION "v1.7.3_26122026"
 
-const char* WIFI_AP_NAME = "Alarme_Setor_ESP32";
+const char* WIFI_AP_NAME = "Alarme_ES32C14_v1.7.3_Oled";
 const char* WIFI_AP_PASSWORD = "password";
 const char* OTA_HOSTNAME = "ota_alarme_esp32";
 
@@ -134,10 +143,10 @@ bool shouldSaveConfig = false;
 char armTime[9] = "22:00:00";
 char disarmTime[9] = "06:00:00";
 long pulseDurationMs = 5000;
-long alarmCycleDurationMs = 500;
-long alarmCycleIntervalMs = 500;
-long alarmTimeoutMs = 120000;
-long alarmTestDurationMs = 2000;
+long alarmCycleDurationMs = 500;  // Tempo ligado de GPIO14 e CH3, em ms
+long alarmCycleIntervalMs = 500;  // Tempo desligado de GPIO14 e CH3, em ms
+long alarmTimeoutMs = 300000;     // Auto-reset apenas do GPIO14: padrão 5 min; valor salvo prevalece
+long alarmTestDurationMs = 2000;  // Duração do teste manual GPIO14, em ms
 
 struct ScheduleSlot {
     bool enabled;
@@ -148,7 +157,6 @@ struct ScheduleSlot {
 const uint8_t MAX_WINDOWS_PER_DAY = 3;
 ScheduleSlot weeklySchedule[7][MAX_WINDOWS_PER_DAY];
 ScheduleSlot monthlySchedule[31][MAX_WINDOWS_PER_DAY];
-ScheduleSlot relay12WeeklySchedule[7];
 ScheduleSlot relay13WeeklySchedule[7];
 ScheduleSlot activeScheduleWindows[MAX_WINDOWS_PER_DAY * 2];
 uint8_t activeScheduleWindowCount = 0;
@@ -171,9 +179,14 @@ bool pulseActive = false;
 unsigned long pulseStartTime = 0;
 bool relay12TestActive = false;
 unsigned long relay12TestStartTime = 0;
+const unsigned long RELAY12_ALARM_DELAY_MS = 5UL * 60UL * 1000UL; // Atraso CH3 desde a primeira violação; independente do auto-reset
+bool relay12ViolationPending = false;
+bool relay12AlarmActive = false;
+unsigned long relay12ViolationTime = 0;
+unsigned long relay12CycleTime = 0;
+int relay12BlinkState = LOW;
 bool relay13TestActive = false;
 unsigned long relay13TestStartTime = 0;
-bool relay12ScheduledActive = false;
 bool relay13ScheduledActive = false;
 bool alarmTestActive = false;
 unsigned long alarmTestStartTime = 0;
@@ -199,14 +212,15 @@ const unsigned long WIFI_RESET_HOLD_MS = 8000;
 unsigned long wifiResetPressStartMs = 0;
 bool wifiResetTriggered = false;
 bool wifiConfigPortalActive = false;
-const unsigned long LCD_TEMP_MESSAGE_MS = 3000;
-const unsigned long LCD_BACKLIGHT_HOLD_MS = 8000;
-char lcdTempLine3[21] = "";
-unsigned long lcdTempLine3UntilMs = 0;
-unsigned long lcdBacklightUntilMs = 0;
+const unsigned long OLED_TEMP_MESSAGE_MS = 3000;
+const unsigned long OLED_POWER_HOLD_MS = 15000;
+char oledTempLine3[21] = "";
+unsigned long oledTempLine3UntilMs = 0;
+unsigned long oledPowerUntilMs = 0;
 
-void lcdPrintLine(uint8_t row, const String& text);
-void requestLcdBacklight(unsigned long durationMs = LCD_BACKLIGHT_HOLD_MS);
+void oledPrintLine(uint8_t row, const String& text);
+void requestOledPower(unsigned long durationMs = OLED_POWER_HOLD_MS);
+void applyAuxRelayOutputs();
 
 const uint8_t EVENT_LOG_CAPACITY = 40;
 struct EventLogEntry {
@@ -269,8 +283,8 @@ void updateRgbIndicator(unsigned long currentMillis) {
     bool blinkOn = ((currentMillis / RGB_BLINK_INTERVAL_MS) % 2) == 0;
 
     // Prioridade de indicação:
-    // 1) Setor violado (vermelho piscando)
-    // 2) Teste pulso GPIO27 (verde piscando)
+    // 1) Disparo GPIO14 ativo (vermelho piscando)
+    // 2) Pulso GPIO27 manual ou agendado (verde piscando)
     // 3) Teste relé alarme GPIO14 (violeta piscando)
     // 4) Armado (azul fixo)
     // 5) Desarmado (amarelo fixo)
@@ -299,10 +313,10 @@ void configModeCallback (WiFiManager *myWiFiManager) {
     wifiConfigPortalActive = true;
     ticker.attach(0.2, tick);
 
-    requestLcdBacklight(20000);
-    lcdPrintLine(1, "Wi-Fi: config. ativa");
-    lcdPrintLine(2, "Conecte-se ao AP:");
-    lcdPrintLine(3, String(WIFI_AP_NAME));
+    requestOledPower(20000);
+    oledPrintLine(1, "Wi-Fi: config. ativa");
+    oledPrintLine(2, "Conecte-se ao AP:");
+    oledPrintLine(3, String(WIFI_AP_NAME));
     addEventLog("Portal de configuracao Wi-Fi ativo");
 }
 
@@ -370,7 +384,7 @@ void loadAuthConfig() {
         mustSave = true;
     }
 
-    // Credenciais fixas solicitadas: painel de controle e OTA web usam admin/admin.
+    // Painel de controle e OTA web usam admin/admin; a senha OTA LAN é gerada separadamente.
     if (strcmp(controlUser, "admin") != 0) mustSave = true;
     if (strcmp(controlPassword, "admin") != 0) mustSave = true;
     if (strcmp(otaWebUser, "admin") != 0) mustSave = true;
@@ -458,7 +472,6 @@ void setDayScheduleDefault(ScheduleSlot daySlots[], bool firstSlotEnabled, const
 void initDefaultSchedules() {
     for (int index = 0; index < 7; index++) {
         setDayScheduleDefault(weeklySchedule[index], true, armTime, disarmTime);
-        setScheduleSlotDefault(relay12WeeklySchedule[index], false, "08:00:00", "18:00:00");
         setScheduleSlotDefault(relay13WeeklySchedule[index], false, "08:00:00", "18:00:00");
     }
 
@@ -487,7 +500,6 @@ void sanitizeDaySchedule(ScheduleSlot daySlots[]) {
 void sanitizeSchedules() {
     for (int index = 0; index < 7; index++) {
         sanitizeDaySchedule(weeklySchedule[index]);
-        sanitizeScheduleSlot(relay12WeeklySchedule[index]);
         sanitizeScheduleSlot(relay13WeeklySchedule[index]);
     }
 
@@ -762,83 +774,88 @@ String getViolationOrderText() {
     return orderText;
 }
 
-void lcdPrintLine(uint8_t row, const String& text) {
+void oledPrintLine(uint8_t row, const String& text) {
+    if (oled == nullptr) return;
+
     String line = text;
-    if (line.length() > 20) {
-        line = line.substring(0, 20);
+    if (line.length() > 21) {
+        line = line.substring(0, 21);
     }
 
-    lcd.setCursor(0, row);
-    lcd.print(line);
-
-    int spacesToFill = 20 - line.length();
-    for (int index = 0; index < spacesToFill; index++) {
-        lcd.print(' ');
-    }
+    oled->setDrawColor(0);
+    oled->drawBox(0, row * 16, 128, 16);
+    oled->setDrawColor(1);
+    oled->setFont(u8g2_font_6x10_tf);
+    oled->drawStr(0, (row * 16) + 10, line.c_str());
+    oled->sendBuffer();
 }
 
-void showTemporaryLcdLine3(const String& text, unsigned long durationMs = LCD_TEMP_MESSAGE_MS) {
+void showTemporaryOledLine3(const String& text, unsigned long durationMs = OLED_TEMP_MESSAGE_MS) {
     String line = text;
-    if (line.length() > 20) {
-        line = line.substring(0, 20);
+    if (line.length() > 21) {
+        line = line.substring(0, 21);
     }
 
-    strlcpy(lcdTempLine3, line.c_str(), sizeof(lcdTempLine3));
-    lcdTempLine3UntilMs = millis() + durationMs;
-    requestLcdBacklight(durationMs + 1000);
-    lcdPrintLine(3, line);
+    strlcpy(oledTempLine3, line.c_str(), sizeof(oledTempLine3));
+    oledTempLine3UntilMs = millis() + durationMs;
+    requestOledPower(durationMs + 1000);
+    oledPrintLine(3, line);
 }
 
-void requestLcdBacklight(unsigned long durationMs) {
+void requestOledPower(unsigned long durationMs) {
+    if (oled == nullptr) return;
+
     unsigned long requestedUntil = millis() + durationMs;
-    if ((long)(requestedUntil - lcdBacklightUntilMs) > 0) {
-        lcdBacklightUntilMs = requestedUntil;
+    if ((long)(requestedUntil - oledPowerUntilMs) > 0) {
+        oledPowerUntilMs = requestedUntil;
     }
-    lcd.backlight();
+    oled->setPowerSave(false);
 }
 
-void applyLcdBacklightPolicy() {
+void applyOledPowerPolicy() {
+    if (oled == nullptr) return;
+
     bool criticalState = pulseActive || alarmTestActive || alarmTriggered || wifiConfigPortalActive;
-    bool holdActive = (long)(millis() - lcdBacklightUntilMs) < 0;
+    bool holdActive = (long)(millis() - oledPowerUntilMs) < 0;
 
-    // Liga durante eventos ou janela temporaria; fora disso, desliga.
+    // CH3 sozinho não mantém o OLED ligado; valem os estados críticos acima e a retenção temporária.
     if (criticalState || holdActive) {
-        lcd.backlight();
+        oled->setPowerSave(false);
     } else {
-        lcd.noBacklight();
+        oled->setPowerSave(true);
     }
 }
 
-void updateLcdStatus() {
-    applyLcdBacklightPolicy();
+void updateOledStatus() {
+    applyOledPowerPolicy();
 
     String ipInfo = "Sem WiFi";
     if (WiFi.status() == WL_CONNECTED) {
         ipInfo = WiFi.localIP().toString();
     }
 
-    lcdPrintLine(0, "FW " + String(FW_VERSION).substring(1));
-    lcdPrintLine(1, "IP: " + ipInfo);
-    lcdPrintLine(2, "Hora: " + currentTimeFormatted);
+    oledPrintLine(0, "FW " + String(FW_VERSION).substring(1));
+    oledPrintLine(1, "IP: " + ipInfo);
+    oledPrintLine(2, "Hora: " + currentTimeFormatted);
 
-    if (lcdTempLine3[0] != '\0') {
-        if (millis() < lcdTempLine3UntilMs) {
-            lcdPrintLine(3, String(lcdTempLine3));
+    if (oledTempLine3[0] != '\0') {
+        if (millis() < oledTempLine3UntilMs) {
+            oledPrintLine(3, String(oledTempLine3));
             return;
         }
 
-        lcdTempLine3[0] = '\0';
-        lcdTempLine3UntilMs = 0;
+        oledTempLine3[0] = '\0';
+        oledTempLine3UntilMs = 0;
     }
 
     if (alarmTriggered && violatedSector > 0 && violatedGpio >= 0) {
-        lcdPrintLine(3, "Viol S" + String(violatedSector) + " G" + String(violatedGpio));
+        oledPrintLine(3, "Viol S" + String(violatedSector) + " G" + String(violatedGpio));
     } else if (alarmTriggered) {
-        lcdPrintLine(3, "Status: ALARME");
+        oledPrintLine(3, "Status: ALARME");
     } else if (alarmSystemArmed) {
-        lcdPrintLine(3, "Status: ARMADO");
+        oledPrintLine(3, "Status: ARMADO");
     } else {
-        lcdPrintLine(3, "Status: DESARMADO");
+        oledPrintLine(3, "Status: DESARMADO");
     }
 }
 
@@ -894,20 +911,6 @@ void loadConfig() {
                             strlcpy(weeklySchedule[idx][0].disarm, disarm.c_str(), sizeof(weeklySchedule[idx][0].disarm));
                         }
                         idx++;
-                    }
-                }
-
-                JsonArray relay12Weekly = doc["relay12_weekly_schedule"].as<JsonArray>();
-                if (!relay12Weekly.isNull()) {
-                    for (int index = 0; index < 7 && index < (int)relay12Weekly.size(); index++) {
-                        JsonObject item = relay12Weekly[index].as<JsonObject>();
-                        relay12WeeklySchedule[index].enabled = item["enabled"] | false;
-                        String arm = String((const char*)(item["on_time"] | relay12WeeklySchedule[index].arm));
-                        String disarm = String((const char*)(item["off_time"] | relay12WeeklySchedule[index].disarm));
-                        if (normalizeTimeString(arm) && normalizeTimeString(disarm)) {
-                            strlcpy(relay12WeeklySchedule[index].arm, arm.c_str(), sizeof(relay12WeeklySchedule[index].arm));
-                            strlcpy(relay12WeeklySchedule[index].disarm, disarm.c_str(), sizeof(relay12WeeklySchedule[index].disarm));
-                        }
                     }
                 }
 
@@ -1014,15 +1017,8 @@ void saveConfig() {
         }
     }
 
-    JsonArray relay12Weekly = doc.createNestedArray("relay12_weekly_schedule");
     JsonArray relay13Weekly = doc.createNestedArray("relay13_weekly_schedule");
     for (int index = 0; index < 7; index++) {
-        JsonObject relay12Item = relay12Weekly.createNestedObject();
-        relay12Item["day_index"] = index;
-        relay12Item["enabled"] = relay12WeeklySchedule[index].enabled;
-        relay12Item["on_time"] = relay12WeeklySchedule[index].arm;
-        relay12Item["off_time"] = relay12WeeklySchedule[index].disarm;
-
         JsonObject relay13Item = relay13Weekly.createNestedObject();
         relay13Item["day_index"] = index;
         relay13Item["enabled"] = relay13WeeklySchedule[index].enabled;
@@ -1065,13 +1061,49 @@ void saveConfig() {
     shouldSaveConfig = false;
 }
 
-// --- AÇÃO CRÍTICA: Lógica de Reconhecimento e Rearme ---
+void startRelay12ViolationTimer(unsigned long eventTime) {
+    // Novos disparos e auto-reset do GPIO14 não reiniciam esta contagem.
+    if (!relay12ViolationPending) {
+        relay12ViolationPending = true;
+        relay12ViolationTime = eventTime;
+    }
+}
+
+void resetRelay12Violation() {
+    relay12ViolationPending = false;
+    relay12AlarmActive = false;
+    relay12BlinkState = LOW;
+    applyAuxRelayOutputs();
+}
+
+void updateRelay12Violation(unsigned long currentMillis) {
+    if (relay12ViolationPending && !relay12AlarmActive &&
+        currentMillis - relay12ViolationTime >= RELAY12_ALARM_DELAY_MS) {
+        relay12AlarmActive = true;
+        relay12BlinkState = HIGH;
+        relay12CycleTime = currentMillis;
+        applyAuxRelayOutputs();
+        addEventLog("Buzina auxiliar GPIO12 acionada apos 5 minutos");
+    } else if (relay12AlarmActive) {
+        unsigned long interval = relay12BlinkState == HIGH ? alarmCycleDurationMs : alarmCycleIntervalMs;
+        if (currentMillis - relay12CycleTime >= interval) {
+            relay12BlinkState = relay12BlinkState == HIGH ? LOW : HIGH;
+            relay12CycleTime = currentMillis;
+            applyAuxRelayOutputs();
+        }
+    }
+}
+
+// --- RECONHECIMENTO: CANCELA O ALARME SEM DESARMAR O SISTEMA ---
 void performAlarmAcknowledge() {
-    if (alarmTriggered) {
-        // Silencia a buzina e reseta o latch do alarme
+    if (alarmTriggered || relay12ViolationPending) {
+        // Silencia o alarme principal e reseta o latch auxiliar do setor
+        if (alarmTriggered) {
+            digitalWrite(RELAY_ALARM_PIN, LOW);
+        }
         alarmTriggered = false;
-        digitalWrite(RELAY_ALARM_PIN, LOW);
         alarmBlinkState = LOW;
+        resetRelay12Violation();
 
         // Limpa a indicação de setores para o próximo ciclo de disparo
         clearViolationState();
@@ -1181,12 +1213,24 @@ void handleStatusAPI() {
     DynamicJsonDocument doc(2048);
     bool reed1Active = digitalRead(REED1_PIN) == LOW;
     bool reed2Active = digitalRead(REED2_PIN) == LOW;
+    int weekDay = -1;
+    int monthDay = -1;
+    const char* weekDayName = "--";
+    static const char* const weekDayNames[] = {
+        "domingo", "segunda-feira", "terça-feira", "quarta-feira",
+        "quinta-feira", "sexta-feira", "sábado"
+    };
 
     doc["current_time"] = currentTimeFormatted;
+    if (getCurrentDateParts(weekDay, monthDay)) {
+        weekDayName = weekDayNames[weekDay];
+    }
+    doc["weekday"] = weekDayName;
     doc["alarm_triggered"] = alarmTriggered; 
     doc["pulse_relay"] = digitalRead(RELAY_PULSE_PIN) == HIGH;
     doc["alarm_relay"] = digitalRead(RELAY_ALARM_PIN) == HIGH;
     doc["relay12_active"] = digitalRead(RELAY_CH3_PIN) == HIGH;
+    doc["relay12_alarm_active"] = relay12AlarmActive;
     doc["relay13_active"] = digitalRead(RELAY_CH4_PIN) == HIGH;
     doc["alarm_armed"] = alarmSystemArmed;
     doc["reed1_active"] = reed1Active;
@@ -1246,15 +1290,8 @@ void handleConfigAPI() {
         }
     }
 
-    JsonArray relay12Weekly = doc.createNestedArray("relay12_weekly_schedule");
     JsonArray relay13Weekly = doc.createNestedArray("relay13_weekly_schedule");
     for (int index = 0; index < 7; index++) {
-        JsonObject relay12Item = relay12Weekly.createNestedObject();
-        relay12Item["day_index"] = index;
-        relay12Item["enabled"] = relay12WeeklySchedule[index].enabled;
-        relay12Item["on_time"] = relay12WeeklySchedule[index].arm;
-        relay12Item["off_time"] = relay12WeeklySchedule[index].disarm;
-
         JsonObject relay13Item = relay13Weekly.createNestedObject();
         relay13Item["day_index"] = index;
         relay13Item["enabled"] = relay13WeeklySchedule[index].enabled;
@@ -1358,27 +1395,13 @@ void handleScheduleUpdateAPI() {
         }
     }
 
-    JsonArray relay12Weekly = doc["relay12_weekly"].as<JsonArray>();
     JsonArray relay13Weekly = doc["relay13_weekly"].as<JsonArray>();
-    if (relay12Weekly.isNull() || relay13Weekly.isNull()) {
-        server.send(400, "text/plain", "JSON deve conter relay12_weekly e relay13_weekly");
+    if (relay13Weekly.isNull()) {
+        server.send(400, "text/plain", "JSON deve conter relay13_weekly");
         return;
     }
 
     for (int index = 0; index < 7; index++) {
-        if (index < (int)relay12Weekly.size()) {
-            JsonObject item = relay12Weekly[index].as<JsonObject>();
-            String arm = String((const char*)(item["on_time"] | relay12WeeklySchedule[index].arm));
-            String disarm = String((const char*)(item["off_time"] | relay12WeeklySchedule[index].disarm));
-            if (!normalizeTimeString(arm) || !normalizeTimeString(disarm)) {
-                server.send(400, "text/plain", "Horario do rele GPIO12 invalido");
-                return;
-            }
-            relay12WeeklySchedule[index].enabled = item["enabled"] | false;
-            strlcpy(relay12WeeklySchedule[index].arm, arm.c_str(), sizeof(relay12WeeklySchedule[index].arm));
-            strlcpy(relay12WeeklySchedule[index].disarm, disarm.c_str(), sizeof(relay12WeeklySchedule[index].disarm));
-        }
-
         if (index < (int)relay13Weekly.size()) {
             JsonObject item = relay13Weekly[index].as<JsonObject>();
             String arm = String((const char*)(item["on_time"] | relay13WeeklySchedule[index].arm));
@@ -1497,8 +1520,8 @@ void handleManualPulse() {
         pulseActive = true;
         pulseStartTime = millis();
 
-        requestLcdBacklight(20000);
-        showTemporaryLcdLine3("Pulso manual ativo");
+        requestOledPower(20000);
+        showTemporaryOledLine3("Pulso manual ativo");
         
         digitalWrite(RELAY_PULSE_PIN, HIGH);
         addEventLog("Pulso manual acionado (GPIO27)");
@@ -1520,8 +1543,8 @@ void handleAuxRelayTest(uint8_t relayPin, bool& relayActive, unsigned long& rela
     relayActive = true;
     relayStartTime = millis();
     digitalWrite(relayPin, HIGH);
-    requestLcdBacklight(20000);
-    showTemporaryLcdLine3(String("Teste ") + relayLabel + " ativo");
+    requestOledPower(20000);
+    showTemporaryOledLine3(String("Teste ") + relayLabel + " ativo");
     addEventLog(String("Teste manual ") + relayLabel + " iniciado");
     server.send(200, "text/plain", "RELAY TEST STARTED");
 }
@@ -1535,7 +1558,7 @@ void handleRelay13Test() {
 }
 
 void applyAuxRelayOutputs() {
-    digitalWrite(RELAY_CH3_PIN, (relay12TestActive || relay12ScheduledActive) ? HIGH : LOW);
+    digitalWrite(RELAY_CH3_PIN, (relay12TestActive || (relay12AlarmActive && relay12BlinkState == HIGH)) ? HIGH : LOW);
     digitalWrite(RELAY_CH4_PIN, (relay13TestActive || relay13ScheduledActive) ? HIGH : LOW);
 }
 
@@ -1563,14 +1586,11 @@ void updateRelayWeeklySchedules(const String& currentTime) {
     int weekDay = -1;
     int monthDay = -1;
     if (!getCurrentDateParts(weekDay, monthDay)) {
-        relay12ScheduledActive = false;
         relay13ScheduledActive = false;
         applyAuxRelayOutputs();
         return;
     }
 
-    relay12ScheduledActive = isInsideRelaySchedule(relay12WeeklySchedule[weekDay], currentTime)
-        || isInsidePreviousDayRelayOvernightWindow(relay12WeeklySchedule, weekDay, currentTime);
     relay13ScheduledActive = isInsideRelaySchedule(relay13WeeklySchedule[weekDay], currentTime)
         || isInsidePreviousDayRelayOvernightWindow(relay13WeeklySchedule, weekDay, currentTime);
     applyAuxRelayOutputs();
@@ -1594,8 +1614,8 @@ void handleSectorTest() {
     bool active = (digitalRead(gpio) == LOW);
     String stateText = active ? "ABERTO/ACIONADO" : "FECHADO/NORMAL";
 
-    requestLcdBacklight(5000);
-    showTemporaryLcdLine3("Teste S" + String(sector) + " G" + String(gpio) + " " + (active ? "ABERTO" : "OK"), 5000);
+    requestOledPower(5000);
+    showTemporaryOledLine3("Teste S" + String(sector) + " G" + String(gpio) + " " + (active ? "ABERTO" : "OK"), 5000);
     addEventLog("Teste setor S" + String(sector) + " GPIO " + String(gpio) + " -> " + (active ? "ABERTO" : "FECHADO"));
 
     DynamicJsonDocument doc(256);
@@ -1622,8 +1642,8 @@ void handleManualAlarmTest() {
         alarmTestActive = true;
         alarmTestStartTime = millis();
 
-        requestLcdBacklight(20000);
-        showTemporaryLcdLine3("Teste rele ativo");
+        requestOledPower(20000);
+        showTemporaryOledLine3("Teste rele ativo");
 
         digitalWrite(RELAY_ALARM_PIN, HIGH);
         addEventLog("Teste manual rele alarme iniciado (GPIO14)");
@@ -1636,7 +1656,7 @@ void handleManualAlarmTest() {
 void handleAlarmAcknowledge() {
     if (!requireControlAuth()) return;
 
-    bool wasTriggered = alarmTriggered;
+    bool wasTriggered = alarmTriggered || relay12ViolationPending;
     performAlarmAcknowledge();
     
     if (wasTriggered) {
@@ -1687,18 +1707,32 @@ void setup() {
     addEventLog("Boot: iniciando firmware " + String(FW_VERSION) + " | Reset=" + getResetReasonText());
 
     Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
-    //lcd.begin();
-    lcd.init();
-    // Evita exibir o conteúdo preservado pelo LCD durante a inicialização.
-    lcd.noBacklight();
-    lcd.noDisplay();
-    lcd.clear();
-    lcdPrintLine(0, "FW " + String(FW_VERSION));
-    lcdPrintLine(1, "Wi-Fi: procurando");
-    lcdPrintLine(2, "Rede salva / portal");
-    lcdPrintLine(3, "Aguarde Wi-Fi...");
-    lcd.display();
-    requestLcdBacklight(15000);
+    uint8_t oledAddress = 0;
+    const uint8_t OLED_I2C_ADDRESSES[] = {0x3C, 0x3D};
+    for (uint8_t index = 0; index < 2; index++) {
+        Wire.beginTransmission(OLED_I2C_ADDRESSES[index]);
+        if (Wire.endTransmission() == 0) {
+            oledAddress = OLED_I2C_ADDRESSES[index];
+            break;
+        }
+    }
+
+    if (oledAddress == 0) {
+        Serial.println("OLED I2C nao encontrado em 0x3C ou 0x3D");
+        addEventLog("OLED I2C nao encontrado");
+    } else {
+        oled = new U8G2_SH1106_128X64_NONAME_F_HW_I2C(U8G2_R0, U8X8_PIN_NONE);
+        oled->setI2CAddress(oledAddress << 1);
+        oled->begin();
+        oled->clearBuffer();
+        oled->setFont(u8g2_font_6x10_tf);
+        Serial.printf("OLED SH1106 encontrado no endereco 0x%02X\n", oledAddress);
+        oledPrintLine(0, "FW " + String(FW_VERSION));
+        oledPrintLine(1, "Wi-Fi: procurando");
+        oledPrintLine(2, "Rede salva / portal");
+        oledPrintLine(3, "Aguarde Wi-Fi...");
+        requestOledPower(15000);
+    }
 
     // Configuração de Pinos de ENTRADA 
     pinMode(REED1_PIN, INPUT_PULLUP);
@@ -1748,6 +1782,7 @@ void setup() {
 
     // --- WiFiManager e Conexão ---
     WiFiManager wifiManager;
+    wifiManager.setConnectTimeout(15);
     wifiManager.setConfigPortalTimeout(120);
     wifiManager.setAPCallback(configModeCallback); 
     wifiManager.setSaveConfigCallback(saveConfigCallback);
@@ -1761,8 +1796,8 @@ void setup() {
         wifiManager.process();
 
         if (wifiConfigPortalActive && isAnySectorSensorActive()) {
-            requestLcdBacklight(20000);
-            lcdPrintLine(3, "ALERTA SENSOR WIFI");
+            requestOledPower(20000);
+            oledPrintLine(3, "ALERTA SENSOR WIFI");
 
             if (!wifiAlarmLoggedDuringConfig) {
                 addEventLog("Sensor acionado durante configuracao Wi-Fi");
@@ -1843,7 +1878,7 @@ void setup() {
     server.begin();
     Serial.println("Web Server Iniciado.");
     addEventLog("Servidor web iniciado");
-    updateLcdStatus();
+    updateOledStatus();
     updateRgbIndicator(millis());
 }
 
@@ -1854,8 +1889,6 @@ void loop() {
     // Funções de serviço
     ArduinoOTA.handle();
     server.handleClient();
-    // CORREÇÃO FINAL: Revertido para MDNS.update() devido à sua versão do ESP32 core.
-   // MDNS.update(); 
 
     unsigned long currentMillis = millis(); 
 
@@ -1869,7 +1902,7 @@ void loop() {
         if (!wifiResetTriggered && (currentMillis - wifiResetPressStartMs >= WIFI_RESET_HOLD_MS)) {
             wifiResetTriggered = true;
             addEventLog("Reset Wi-Fi solicitado por botao fisico (GPIO17)");
-            lcdPrintLine(3, "Reset Wi-Fi...");
+            oledPrintLine(3, "Reset Wi-Fi...");
 
             WiFiManager wifiManager;
             wifiManager.resetSettings();
@@ -1896,15 +1929,15 @@ void loop() {
             stableButtonState = reading;
             // Detecta a borda de descida (pressão do botão: HIGH -> LOW)
             if (stableButtonState == LOW) {
-                requestLcdBacklight(8000);
-                showTemporaryLcdLine3("LCD despertado", 1500);
+                requestOledPower(15000);
+                showTemporaryOledLine3("OLED ativado", 1500);
                 performAlarmAcknowledge();
             }
         }
     }
     lastButtonReading = reading;  
 
-    // --- 0.5 TESTE MANUAL TEMPORIZADO DO RELÉ DE ALARME ---
+    // --- 0.5 TESTES MANUAIS TEMPORIZADOS DOS RELÉS ---
     if (alarmTestActive && !alarmTriggered) {
         if (currentMillis - alarmTestStartTime >= alarmTestDurationMs) {
             alarmTestActive = false;
@@ -1961,6 +1994,7 @@ void loop() {
             violatedGpio = gpioBySector(triggeredSector);
             alarmTriggered = true;      
             alarmActiveTime = currentMillis;    
+            startRelay12ViolationTimer(currentMillis);
             alarmCycleTime = currentMillis;     
             alarmBlinkState = HIGH;         
             digitalWrite(RELAY_ALARM_PIN, HIGH);    
@@ -1982,7 +2016,7 @@ void loop() {
     if (alarmTriggered) {
         // 2a. Lógica de AUTO-RESET (Timeout)
         if (currentMillis - alarmActiveTime >= alarmTimeoutMs) {
-            // Auto-reset
+            // Silencia apenas GPIO14; mantém a contagem e o alarme auxiliar CH3.
             alarmTriggered = false;
             digitalWrite(RELAY_ALARM_PIN, LOW);
             alarmBlinkState = LOW;
@@ -2007,6 +2041,8 @@ void loop() {
         }
     }
 
+    updateRelay12Violation(currentMillis);
+
     // --- 3. Lógica de Pulso Temporizado e Agendamento (1 vez por segundo) ---
     if (currentMillis - lastCheck >= checkInterval) {
         lastCheck = currentMillis;
@@ -2016,7 +2052,7 @@ void loop() {
         currentTimeFormatted = ntp.getFormattedTime();
         selectActiveSchedule();
         updateRelayWeeklySchedules(currentTimeFormatted);
-        updateLcdStatus();
+        updateOledStatus();
 
         bool insideArmedWindow = isInsideAnyArmedWindow(currentTimeFormatted);
 
@@ -2026,13 +2062,14 @@ void loop() {
             alarmSystemArmed = insideArmedWindow;
             clearViolationState();
             alarmTriggered = false;
+            resetRelay12Violation();
             waitSensorsNormalizationAfterAck = false;
             digitalWrite(RELAY_ALARM_PIN, LOW);
             alarmBlinkState = LOW;
             addEventLog("Agenda sincronizada no boot sem pulso GPIO27: " + String(insideArmedWindow ? "ARMADO" : "DESARMADO"));
         }
 
-        // 3a. PULSO DE ARMAR AO ENTRAR EM UMA JANELA SEMANAL/MENSAL
+        // 3a. PULSO DE ARMAR AO ENTRAR NA JANELA SELECIONADA (SEMANAL/MENSAL/FALLBACK)
         if (insideArmedWindow != previousInsideArmedWindow && insideArmedWindow && !pulseActive) {
             previousInsideArmedWindow = true;
             pulseActive = true;
@@ -2043,6 +2080,7 @@ void loop() {
 
             clearViolationState();
             alarmTriggered = false;
+            resetRelay12Violation();
             waitSensorsNormalizationAfterAck = false;
             digitalWrite(RELAY_ALARM_PIN, LOW);
             alarmBlinkState = LOW;
@@ -2059,12 +2097,13 @@ void loop() {
             }
         }
 
-        // 3c. PULSO DE DESARMAR AO SAIR DE UMA JANELA SEMANAL/MENSAL
+        // 3c. PULSO DE DESARMAR AO SAIR DA JANELA SELECIONADA (SEMANAL/MENSAL/FALLBACK)
         if (insideArmedWindow != previousInsideArmedWindow && !insideArmedWindow && !pulseActive) {
             previousInsideArmedWindow = false;
             alarmSystemArmed = false;
             clearViolationState();
             alarmTriggered = false;
+            resetRelay12Violation();
             waitSensorsNormalizationAfterAck = false;
             digitalWrite(RELAY_ALARM_PIN, LOW);
             alarmBlinkState = LOW;

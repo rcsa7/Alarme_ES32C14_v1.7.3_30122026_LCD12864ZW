@@ -24,6 +24,6 @@ Projeto Android nativo para abrir o painel web do ESP32 em um WebView com config
 ## Uso
 
 1. Instale o APK no celular Android.
-2. Conecte o celular na mesma rede do ESP32, ou no AP `Alarme_Setor_ESP32`.
+2. Conecte o celular na mesma rede do ESP32, ou no AP `Alarme_ES32C14_v1.7.3_Oled`.
 3. Na primeira abertura, informe o IP do ESP32 ou use o atalho para `http://192.168.4.1`.
 4. Informe usuario e senha do painel.
