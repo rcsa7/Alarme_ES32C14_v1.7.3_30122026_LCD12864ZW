@@ -3,7 +3,7 @@
 ## 1. Identificacao
 
 - Projeto: Alarme Setor ESP32
-- Firmware: `v1.7.3_26122026`
+- Firmware: `v1.7.3_28122026`
 - Plataforma: ESP32 com Arduino Framework e PlatformIO
 - Interface web: arquivos em SPIFFS
 - Aplicativo: Android nativo com WebView
@@ -183,7 +183,7 @@ Exemplo semanal: domingo 22:00-04:00 e segunda 22:00-06:00. Arma domingo as 22:0
 2. Expanda a tabela desejada, marque **Ativo** para cada janela que deve valer e preencha os horarios de **Armar** e **Desarmar**. Cada dia aceita ate tres janelas.
 3. Consulte a prioridade da secao 6.3: habilitar uma regra de prioridade maior pode fazer com que as regras inferiores nao sejam usadas naquele dia, mesmo nos horarios em que a janela superior esteja fora.
 4. Opcionalmente, use **Funcoes Rapidas de Agenda** para preencher varios dias de uma vez. Os botoes rapidos alteram os campos da tela; ainda nao enviam nada ao ESP32.
-5. Clique em **Salvar Agendamento Semana e Mes**. O painel envia as agendas do alarme e dos reles auxiliares ao firmware. O servidor valida os horarios, atualiza a configuracao e a grava no SPIFFS.
+5. Para gravar somente um dia semanal ou mensal, clique em **Salvar Ag. Dia** na primeira janela desse dia. Para gravar todas as agendas do alarme e do rele auxiliar, clique em **Salvar Agendamento Semana e Mes**. O servidor valida os horarios, atualiza a configuracao e a grava no SPIFFS.
 6. Confirme no indicador **Fonte Agenda** se o ESP32 informa `weekly`, `monthly` ou `fallback`. O indicador mostra a fonte escolhida para a data/hora atual, nao apenas qual tabela foi editada.
 
 O painel exibe a hora atual em uma caixa destacada entre **Armar** e **Desarmar** no J1 de cada dia semanal e mensal. Na tabela do CH4/GPIO13, a mesma caixa aparece entre **Ligar** e **Desligar** em cada dia. A hora vem do status do ESP32 e e atualizada enquanto o painel esta aberto; e apenas informativa e nao altera os horarios salvos.

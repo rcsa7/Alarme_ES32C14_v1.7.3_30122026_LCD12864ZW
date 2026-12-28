@@ -2,7 +2,7 @@
 
 Migracao do projeto original `Alarme_Setor_ESP32_v1.5.ino` para estrutura PlatformIO.
 
-Firmware atual: `v1.7.3_26122026`.
+Firmware atual: `v1.7.3_28122026`.
 
 - OLED SH1106 I2C 128x64 nos enderecos `0x3C` e `0x3D`.
 - Retencao normal do OLED por 15 segundos apos eventos.
@@ -44,6 +44,13 @@ Foi adicionado um projeto Android nativo em `android-app/` para abrir o painel d
 - Na primeira abertura, pode usar o atalho para `http://192.168.4.1` quando o ESP32 estiver em modo AP
 
 ## Changelog
+
+### v1.7.3_28122026
+
+- Identificacao oficial atualizada para a revisao de 28/12/2026.
+- OLED SH1106 validado no endereco I2C `0x3C` durante o boot.
+- Firmware validado em ESP32 com conexao Wi-Fi, servidor web e OTA LAN.
+- Manuais de funcionamento e programacao atualizados para a revisao vigente.
 
 ### v1.7.3_26122026
 

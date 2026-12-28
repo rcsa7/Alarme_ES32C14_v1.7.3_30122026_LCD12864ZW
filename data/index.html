@@ -293,8 +293,22 @@
 
     .window-item.weekly-schedule-window-first,
     .window-item.monthly-schedule-window-first {
-      grid-template-columns: minmax(212px, 1fr) 92px minmax(212px, 1fr);
+      grid-template-columns: minmax(212px, 1fr) 92px max-content minmax(84px, 1fr);
       min-width: 546px;
+    }
+
+    .btn-save-day {
+      background: #0f62fe;
+      color: #fff;
+      justify-self: start;
+      min-height: 42px;
+      padding: 8px 6px;
+      font-size: 0.78rem;
+      white-space: nowrap;
+    }
+
+    .btn-save-day:hover {
+      background: #0043ce;
     }
 
     .schedule-window-leading {
@@ -817,6 +831,7 @@
               ${armControl}
             </div>
             ${currentTimeBox}
+            <button class="btn btn-save-day" type="button" data-schedule-prefix="${prefix}" data-schedule-day="${dayIdx}">Salvar Ag. Dia</button>
             ${disarmControl}
           </div>`;
       }
@@ -931,6 +946,56 @@
       }
 
       return { weekly, monthly, relay13_weekly };
+    }
+
+    async function saveScheduleDay(prefix, dayIndex) {
+      if (!ensureCredentials()) return;
+
+      const windows = [];
+      for (let slot = 0; slot < MAX_WINDOWS_PER_DAY; slot++) {
+        windows.push({
+          enabled: document.getElementById(`${prefix}-enabled-${dayIndex}-${slot}`).checked,
+          arm_time: document.getElementById(`${prefix}-arm-${dayIndex}-${slot}`).value,
+          disarm_time: document.getElementById(`${prefix}-disarm-${dayIndex}-${slot}`).value
+        });
+      }
+
+      const payload = prefix === 'w' ? {
+        save_day_index: dayIndex,
+        weekly: [{ day_index: dayIndex, windows }]
+      } : {
+        save_month_day_index: dayIndex,
+        monthly: [{ day: dayIndex + 1, windows }]
+      };
+
+      let res;
+      try {
+        res = await fetch('/api/schedule', {
+          method: 'POST',
+          headers: {
+            Authorization: authHeader,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(payload)
+        });
+      } catch (error) {
+        alert('Falha ao conectar ao ESP32. Agendamento nao salvo.');
+        return;
+      }
+
+      if (res.status === 401) {
+        authHeader = '';
+        alert('Autenticacao falhou.');
+        return;
+      }
+
+      if (!res.ok) {
+        alert(await res.text());
+        return;
+      }
+
+      alert(prefix === 'w' ? `${WEEK_DAYS[dayIndex]} salvo.` : `Dia ${dayIndex + 1} salvo.`);
+      await updateStatus();
     }
 
     function getQuickTimes() {
@@ -1114,6 +1179,13 @@
       await loadConfig();
       await updateStatus();
     });
+
+    for (const bodyId of ['weekly-body', 'monthly-body']) {
+      document.getElementById(bodyId).addEventListener('click', (evt) => {
+        const button = evt.target.closest('button[data-schedule-day]');
+        if (button) saveScheduleDay(button.dataset.schedulePrefix, Number(button.dataset.scheduleDay));
+      });
+    }
 
     document.getElementById('apply-week-all-btn').addEventListener('click', () => {
       const times = getQuickTimes();

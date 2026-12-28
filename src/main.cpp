@@ -1,5 +1,5 @@
 /*
- * Alarme de Setor e Pulso para ESP32 (v1.7.3_26122026)
+ * Alarme de Setor e Pulso para ESP32 (v1.7.3_28122026)
  *
  * Resumo:
  * - Relé de pulso/teste em GPIO27.
@@ -124,7 +124,7 @@ U8G2_SH1106_128X64_NONAME_F_HW_I2C* oled = nullptr;
 const int I2C_SDA_PIN = 21; // GPIO21 - Dados I2C
 const int I2C_SCL_PIN = 23; // GPIO23 - Clock I2C
 
-#define FW_VERSION "v1.7.3_26122026"
+#define FW_VERSION "v1.7.3_28122026"
 
 const char* WIFI_AP_NAME = "Alarme_ES32C14_v1.7.3_Oled";
 const char* WIFI_AP_PASSWORD = "password";
@@ -834,7 +834,7 @@ void updateOledStatus() {
         ipInfo = WiFi.localIP().toString();
     }
 
-    oledPrintLine(0, "FW " + String(FW_VERSION).substring(1));
+    oledPrintLine(0, String(FW_VERSION));
     oledPrintLine(1, "IP: " + ipInfo);
     oledPrintLine(2, "Hora: " + currentTimeFormatted);
 
@@ -1054,10 +1054,22 @@ void saveConfig() {
         }
     }
     
+    if (doc.overflowed()) {
+        Serial.println("Falha ao salvar config.json: documento muito grande");
+        return;
+    }
     File configFile = SPIFFS.open(CONFIG_FILE, "w");
-    if (!configFile) { return; }
-    serializeJson(doc, configFile);
+    if (!configFile) {
+        Serial.println("Falha ao abrir config.json para escrita");
+        return;
+    }
+    size_t expectedBytes = measureJson(doc);
+    size_t writtenBytes = serializeJson(doc, configFile);
     configFile.close();
+    if (writtenBytes != expectedBytes) {
+        Serial.println("Falha ao salvar config.json: escrita incompleta");
+        return;
+    }
     shouldSaveConfig = false;
 }
 
@@ -1350,6 +1362,59 @@ void handleScheduleUpdateAPI() {
     DeserializationError error = deserializeJson(doc, body);
     if (error) {
         server.send(400, "text/plain", "JSON invalido");
+        return;
+    }
+
+    if (!doc["save_day_index"].isNull() || !doc["save_month_day_index"].isNull()) {
+        bool isMonthly = !doc["save_month_day_index"].isNull();
+        int dayIndex = isMonthly ? (doc["save_month_day_index"] | -1) : (doc["save_day_index"] | -1);
+        JsonArray days = isMonthly ? doc["monthly"].as<JsonArray>() : doc["weekly"].as<JsonArray>();
+        if (dayIndex < 0 || dayIndex >= (isMonthly ? 31 : 7) || days.isNull() || days.size() == 0) {
+            server.send(400, "text/plain", "Dia de agendamento invalido");
+            return;
+        }
+
+        JsonObject dayItem = days[0].as<JsonObject>();
+        JsonArray windows = dayItem["windows"].as<JsonArray>();
+        if (windows.isNull()) {
+            server.send(400, "text/plain", "Janelas de agendamento ausentes");
+            return;
+        }
+
+        ScheduleSlot daySlots[MAX_WINDOWS_PER_DAY];
+        setDayScheduleDefault(daySlots, false, armTime, disarmTime);
+        for (int slotIndex = 0; slotIndex < MAX_WINDOWS_PER_DAY && slotIndex < (int)windows.size(); slotIndex++) {
+            JsonObject slotObj = windows[slotIndex].as<JsonObject>();
+            bool enabled = slotObj["enabled"] | false;
+            String arm = String((const char*)(slotObj["arm_time"] | armTime));
+            String disarm = String((const char*)(slotObj["disarm_time"] | disarmTime));
+            if (!normalizeTimeString(arm) || !normalizeTimeString(disarm)) {
+                server.send(400, "text/plain", "Horario de agendamento invalido");
+                return;
+            }
+
+            daySlots[slotIndex].enabled = enabled;
+            strlcpy(daySlots[slotIndex].arm, arm.c_str(), sizeof(daySlots[slotIndex].arm));
+            strlcpy(daySlots[slotIndex].disarm, disarm.c_str(), sizeof(daySlots[slotIndex].disarm));
+        }
+
+        ScheduleSlot* target = isMonthly ? monthlySchedule[dayIndex] : weeklySchedule[dayIndex];
+        ScheduleSlot previousSlots[MAX_WINDOWS_PER_DAY];
+        for (int slotIndex = 0; slotIndex < MAX_WINDOWS_PER_DAY; slotIndex++) {
+            previousSlots[slotIndex] = target[slotIndex];
+            target[slotIndex] = daySlots[slotIndex];
+        }
+        shouldSaveConfig = true;
+        saveConfig();
+        if (shouldSaveConfig) {
+            for (int slotIndex = 0; slotIndex < MAX_WINDOWS_PER_DAY; slotIndex++) {
+                target[slotIndex] = previousSlots[slotIndex];
+            }
+            server.send(500, "text/plain", "Falha ao salvar agendamento no SPIFFS");
+            return;
+        }
+        addEventLog(isMonthly ? "Agendamento mensal do dia salvo via web" : "Agendamento semanal do dia salvo via web");
+        server.send(200, "text/plain", "SCHEDULE DAY UPDATED");
         return;
     }
 
@@ -1727,7 +1792,7 @@ void setup() {
         oled->clearBuffer();
         oled->setFont(u8g2_font_6x10_tf);
         Serial.printf("OLED SH1106 encontrado no endereco 0x%02X\n", oledAddress);
-        oledPrintLine(0, "FW " + String(FW_VERSION));
+        oledPrintLine(0, String(FW_VERSION));
         oledPrintLine(1, "Wi-Fi: procurando");
         oledPrintLine(2, "Rede salva / portal");
         oledPrintLine(3, "Aguarde Wi-Fi...");

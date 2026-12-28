@@ -1,10 +1,10 @@
 # Manual Técnico de Programação - Alarme de Setor ESP32
 
-**Firmware documentado:** `v1.7.3_26122026`
+**Firmware documentado:** `v1.7.3_28122026`
 **Plataforma:** ESP32 Dev Module  
 **Framework:** Arduino  
 **Ambiente de desenvolvimento:** Visual Studio Code + PlatformIO  
-**Última revisão desta documentação:** 26/12/2026
+**Última revisão desta documentação:** 28/12/2026
 
 ## 1. Objetivo deste manual
 
