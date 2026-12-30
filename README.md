@@ -4,9 +4,11 @@ Migracao do projeto original `Alarme_Setor_ESP32_v1.5.ino` para estrutura Platfo
 
 Firmware atual: `v1.7.3_28122026`.
 
-- OLED SH1106 I2C 128x64 nos enderecos `0x3C` e `0x3D`.
-- Retencao normal do OLED por 15 segundos apos eventos.
-- O estado de alarme, pulso e portal Wi-Fi mantem o OLED ligado enquanto estiver ativo.
+- LCD grafico 12864ZW/ST7920 128x64 via SPI por software.
+- Ligacoes: CS=GPIO4, SCK=GPIO23, SID=GPIO21.
+- Botao de navegacao do LCD em GPIO2; GPIO5 continua como despertar/ACK.
+- Nove telas navegaveis: imagem de boas-vindas na tela 1/9 e oito telas de informacao; o ciclo retorna a imagem e alarmes tem prioridade.
+- Ao dormir, o LCD preserva a ultima tela selecionada; o primeiro toque apenas o desperta.
 
 ## Requisitos
 
@@ -47,8 +49,10 @@ Foi adicionado um projeto Android nativo em `android-app/` para abrir o painel d
 
 ### v1.7.3_28122026
 
+- LCD grafico 12864ZW/ST7920 configurado em SPI por software (CS=4, SCK=23, SID=21).
+- GPIO2 configurado como botao de navegacao; LED de status integrado deixa de ser controlado.
+- LCD atualizado com nove telas, incluindo a imagem de boas-vindas e a agenda diaria do rele CH4/GPIO13.
 - Identificacao oficial atualizada para a revisao de 28/12/2026.
-- OLED SH1106 validado no endereco I2C `0x3C` durante o boot.
 - Firmware validado em ESP32 com conexao Wi-Fi, servidor web e OTA LAN.
 - Manuais de funcionamento e programacao atualizados para a revisao vigente.
 

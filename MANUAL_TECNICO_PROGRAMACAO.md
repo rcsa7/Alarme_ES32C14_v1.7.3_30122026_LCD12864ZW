@@ -22,7 +22,7 @@ O documento é destinado à manutenção, diagnóstico e evolução do código. 
 flowchart LR
     S[Sensores e botões] -->|GPIO| F[Firmware C++ no ESP32]
     F -->|GPIO e PWM| A[Relés e LEDs]
-    F -->|I2C| L[OLED SH1106 128x64]
+    F -->|SPI por software| L[LCD 12864ZW ST7920 128x64]
     F <-->|JSON no SPIFFS| P[Configurações persistentes]
     F <-->|NTP via UDP| N[Servidor de horário]
     F -->|HTTP porta 80| W[Painel HTML, CSS e JavaScript]
@@ -54,7 +54,7 @@ Os arquivos da pasta `data/` não são compilados dentro do firmware. Eles são 
 
 Arquivo principal: `src/main.cpp`.
 
-C++ é a linguagem de programação do firmware. Ela controla GPIOs, relés, sensores, temporizadores, rede, servidor HTTP, OLED, persistência e regras do alarme. O framework Arduino fornece as funções conhecidas `setup()` e `loop()` e APIs como `pinMode()`, `digitalRead()`, `digitalWrite()` e `millis()`.
+C++ é a linguagem de programação do firmware. Ela controla GPIOs, relés, sensores, temporizadores, rede, servidor HTTP, LCD, persistência e regras do alarme. O framework Arduino fornece as funções conhecidas `setup()` e `loop()` e APIs como `pinMode()`, `digitalRead()`, `digitalWrite()` e `millis()`.
 
 Recursos de C++ usados no projeto:
 
@@ -142,7 +142,7 @@ A plataforma `espressif32` não está fixada em uma versão no arquivo atual. A 
 | WiFiManager | `^2.0.17` | Conexão Wi-Fi e portal de configuração em modo AP. |
 | NTPClient | `^3.2.1` | Obtenção da hora pela rede. |
 | ArduinoJson | `^6.21.5` | Leitura e geração de JSON. |
-| U8g2 | `^2.35.30` | Controle do OLED SH1106 128x64 via I2C. |
+| U8g2 | `^2.35.30` | Controle do LCD 12864ZW/ST7920 128x64 via SPI por software. |
 
 O símbolo `^` permite atualizações compatíveis dentro da mesma versão principal.
 
@@ -157,10 +157,8 @@ O símbolo `^` permite atualizações compatíveis dentro da mesma versão princ
 | `ArduinoOTA.h` | Atualização OTA pela rede local. |
 | `WebServer.h` | Servidor HTTP e roteamento das APIs. |
 | `DNSServer.h` | Suporte usado pelo portal do WiFiManager. |
-| `Ticker.h` | Pisca o LED durante conexão/configuração Wi-Fi. |
 | `SPIFFS.h` | Sistema de arquivos flash. |
 | `HTTPUpdateServer.h` | Página de atualização OTA em `/update`. |
-| `Wire.h` | Comunicação I2C com o OLED. |
 | `esp_system.h` | Motivo de reset e gerador aleatório do ESP32. |
 | `time.h` | Conversão do epoch NTP em dia da semana e do mês. |
 
@@ -179,7 +177,7 @@ O aplicativo usa Android Gradle Plugin `8.7.3`, Kotlin `1.9.24`, Java/JVM 17, `c
 
 | GPIO | Direção | Função | Estado ativo |
 |---:|---|---|---|
-| 2 | Saída | LED interno/status Wi-Fi | Conforme rotina de status |
+| 2 | Entrada pull-up | Botão de navegação do LCD | `LOW` |
 | 27 | Saída | Relé de pulso/teste | `HIGH` |
 | 14 | Saída | Relé do alarme/buzina | `HIGH` |
 | 12 | Saída | CH3: buzina auxiliar intermitente após cinco minutos e teste manual | `HIGH` |
@@ -191,10 +189,13 @@ O aplicativo usa Android Gradle Plugin `8.7.3`, Kotlin `1.9.24`, Java/JVM 17, `c
 | 32 | PWM | Vermelho do LED RGB ânodo comum | PWM invertido |
 | 33 | PWM | Verde do LED RGB ânodo comum | PWM invertido |
 | 16 | PWM | Azul do LED RGB ânodo comum | PWM invertido |
-| 21 | I2C | SDA do OLED | Barramento I2C |
-| 23 | I2C | SCL do OLED | Barramento I2C |
+| 21 | Saída SPI por software | SID do LCD 12864ZW | Dados |
+| 4 | Saída SPI por software | CS do LCD 12864ZW | Chip select |
+| 23 | Saída SPI por software | SCK do LCD 12864ZW | Clock |
 
 As entradas usam `INPUT_PULLUP`. O firmware interpreta os sensores em `HIGH` como normais e em `LOW` como violados. Ele não identifica diretamente a posição mecânica do contato: a interface chama `LOW` de `ABERTO/ACIONADO`. Para um botão ligado diretamente entre GPIO e GND, pressionar produz `LOW`. Os relés foram programados com lógica direta: `HIGH` aciona e `LOW` desliga.
+
+No shield ES32C14, GPIO33, GPIO32, GPIO15, GPIO2, GPIO0, GPIO4, GPIO16, GPIO21 e GPIO23 são listados como portas livres. GPIO22 pertence ao conector RS485 do shield e não deve ser compartilhado com o CS do LCD; por isso o CS usa GPIO4. GPIO0, GPIO2 e GPIO15 são pinos de strapping do ESP32. O botão de navegação no GPIO2 deve ligar o pino ao GND quando pressionado e não pode ficar pressionado durante boot/reset. O LED de status da placa, que também usa GPIO2, deixa de ser controlado pelo firmware.
 
 O `SW1` da placa é um DIP switch de quatro posições e não é um GPIO de entrada do firmware. Ele seleciona o modo das saídas analógicas multiplexadas `Vo1/Io1` e `Vo2/Io2`, associadas aos GPIO25 e GPIO26: `0-10 V` ou `0-20 mA`. A documentação disponível da placa não informa a combinação exata de `ON/OFF` de cada posição; essa configuração deve ser confirmada pela serigrafia ou pela tabela elétrica do fabricante. O botão de reset Wi-Fi do firmware é outro componente, ligado ao GPIO17.
 
@@ -270,7 +271,6 @@ O log é um buffer circular em RAM com capacidade para 40 eventos. Ao atingir o 
 | `writeRgbCommonAnodeLevels()` | Converte brilho lógico em PWM invertido. |
 | `writeRgbCommonAnode()` | Liga ou desliga cada cor em intensidade total. |
 | `updateRgbIndicator()` | Escolhe cor e pisca conforme a prioridade de estados. |
-| `tick()` | Alterna o LED interno durante a configuração Wi-Fi. |
 
 Prioridade do RGB, da maior para a menor:
 
@@ -288,7 +288,7 @@ A conversão para o hardware usa PWM invertido porque o LED é de ânodo comum. 
 
 | Método | Responsabilidade |
 |---|---|
-| `configModeCallback()` | Registra a entrada no portal Wi-Fi e atualiza LED/OLED. |
+| `configModeCallback()` | Registra a entrada no portal Wi-Fi e atualiza o LCD. |
 | `saveConfigCallback()` | Marca a configuração para persistência. |
 | `generateRandomSecret()` | Cria uma senha aleatória com `esp_random()`. |
 | `ensureCredentialNotEmpty()` | Preenche uma credencial vazia. |
@@ -335,19 +335,21 @@ Uma janela comum, por exemplo 08:00 a 18:00, usa a condição `agora >= início 
 
 `getViolatedCount()` é chamado por `handleStatusAPI()` para publicar `violated_count`. `getViolationOrderText()` existe, mas não é chamado pelas rotas nem pelo ciclo principal.
 
-### 9.6 OLED
+### 9.6 LCD 12864ZW
 
 | Método | Responsabilidade |
 |---|---|
-| `oledPrintLine()` | Escreve uma linha no OLED, limpa a faixa ocupada pela linha e atualiza o buffer. |
+| `oledPrintLine()` | Escreve uma linha no LCD, limpa a faixa ocupada pela linha e atualiza o buffer. |
 | `showTemporaryOledLine3()` | Mostra uma mensagem temporária na quarta linha por 3 segundos. |
-| `requestOledPower()` | Mantém o OLED ligado pela duração solicitada; o padrão é 15 segundos. |
-| `applyOledPowerPolicy()` | Liga o OLED em eventos críticos ou retenção ativa e entra em economia de energia fora deles. |
-| `updateOledStatus()` | Exibe versão, IP, hora e estado/violação no OLED. |
+| `requestOledPower()` | Mantém o LCD ativo pela duração solicitada; o padrão é 15 segundos. |
+| `applyOledPowerPolicy()` | Mantém o LCD ativo em eventos críticos ou retenção ativa e entra em economia de energia fora deles. |
+| `updateOledStatus()` | Renderiza a tela inicial com imagem, as nove telas indexadas e a sobreposição de alarmes. |
 
-No `setup()`, o firmware consulta `0x3C` e `0x3D`, nessa ordem, usando o primeiro endereço que responder. Somente então cria `U8G2_SH1106_128X64_NONAME_F_HW_I2C`. Se nenhum responder, registra a falha e mantém `oled == nullptr`; as rotinas de escrita e economia de energia ignoram o OLED ausente. Essa consulta detecta resposta I2C, não confirma visualmente os caracteres.
+No `setup()`, o firmware cria `U8G2_ST7920_128X64_F_SW_SPI` com CS=GPIO4, SCK=GPIO23 e SID=GPIO21 e inicializa o display. A comunicação SPI é feita por software; não há detecção de presença do LCD no boot.
 
-O OLED acompanha `pulseActive`, `alarmTestActive`, `alarmTriggered`, `wifiConfigPortalActive` e a retenção temporária definida por `OLED_POWER_HOLD_MS`. No estado normal, a retenção é de 15 segundos. `relay12AlarmActive` não integra essa política nem a prioridade do RGB: CH3 sozinho não mantém o painel ligado nem indicação local exclusiva.
+A apresentação sempre começa pela tela 1, com o bitmap monocromático derivado da imagem fornecida. O botão GPIO2 percorre nove telas: boas-vindas, status, sensores/CH3, rede, agenda ativa, saídas CH1/CH2/CH3, regras do CH4/GPIO13, versão/uptime/reset e parâmetros de temporização; após a tela 9, retorna à tela 1. Quando o LCD dorme, mantém a última tela selecionada; o primeiro toque apenas desperta o display e os seguintes continuam a navegação. A tela do CH4 mostra o estado atual calculado pela agenda (incluindo continuação noturna do dia anterior), a saída física e a regra configurada para o dia atual. `alarmTriggered`, `relay12ViolationPending` ou `relay12AlarmActive` sobrepõem a tela escolhida e mantêm o alarme visível. Fora dos eventos críticos, o LCD apaga a imagem após a retenção de 15 segundos. O botão GPIO5 continua despertando o LCD e reconhecendo o alarme.
+
+`setPowerSave()` desliga ou reativa a imagem no controlador ST7920. A chave física `BL` do adaptador controla a luz de fundo separadamente e não é comandada por GPIO.
 
 ### 9.7 Persistência
 
@@ -395,7 +397,7 @@ As páginas de emergência incorporadas ao C++ permitem diagnosticar um upload S
 A função `setup()` roda uma única vez após ligar ou reiniciar o ESP32:
 
 1. Inicia a serial em 115200 bit/s e registra o motivo do boot.
-2. Inicia I2C em SDA=21/SCL=23 e detecta o OLED SH1106 em `0x3C` ou `0x3D`; registra ausência se nenhum responder.
+2. Inicializa o LCD 12864ZW/ST7920 via SPI por software (CS=4, SCK=23, SID=21).
 3. Configura sensores e botões como `INPUT_PULLUP`.
 4. Configura relés e LEDs como saídas e os coloca em estado seguro.
 5. Configura três canais PWM de 5 kHz e 8 bits para o RGB.
@@ -403,10 +405,10 @@ A função `setup()` roda uma única vez após ligar ou reiniciar o ESP32:
 7. Inicializa agendas padrão e carrega `/config.json` e `/auth.json`.
 8. Tenta conectar ao Wi-Fi com WiFiManager, com limite de 15 segundos para a tentativa inicial.
 9. Se não houver rede salva, disponibiliza o AP `Alarme_ES32C14_v1.7.3_Oled`.
-10. Durante o portal, continua avisando no OLED se algum sensor estiver ativo.
+10. Durante o portal, continua avisando no LCD se algum sensor estiver ativo.
 11. Reinicia após 120 segundos sem conseguir conexão.
 12. Inicia mDNS, OTA LAN, NTP, OTA web e servidor HTTP.
-13. Registra as rotas, inicia o servidor e atualiza OLED/RGB.
+13. Registra as rotas, inicia o servidor e atualiza LCD/RGB.
 
 A espera pela conexão Wi-Fi é bloqueante durante o boot. A tentativa inicial do WiFiManager é limitada a 15 segundos; sem conexão, o portal é processado em modo não bloqueante durante a espera, enquanto o firmware verifica sensores. A lógica normal do alarme só começa após a conexão.
 
@@ -425,14 +427,14 @@ flowchart TD
     H --> I[Alternar relé do alarme ou aplicar timeout]
     I --> Aux[Atualizar contagem e intermitencia do CH3]
     Aux --> J{Passou 1 segundo?}
-    J -->|Sim| K[Salvar, atualizar NTP, agenda e OLED]
+    J -->|Sim| K[Salvar, atualizar NTP, agenda e LCD]
     K --> L[Tratar entrada/saída da janela e pulso]
     J -->|Não| M[Atualizar RGB]
     L --> M
     M --> A
 ```
 
-O funcionamento normal usa temporização cooperativa com `millis()`. Assim, o processador não fica parado esperando um relé terminar. O pulso, a intermitência, o teste e a energia do OLED guardam o instante inicial e são encerrados em passagens posteriores do `loop()`.
+O funcionamento normal usa temporização cooperativa com `millis()`. Assim, o processador não fica parado esperando um relé terminar. O pulso, a intermitência, o teste e a política de exibição do LCD usam temporizadores verificados em passagens posteriores do `loop()`.
 
 Exceções bloqueantes explícitas:
 
@@ -758,7 +760,7 @@ Instale somente APK gerado a partir deste projeto ou recebido de uma fonte confi
 
 1. Conecte o celular à mesma rede Wi-Fi usada pelo ESP32.
 2. Abra o aplicativo **Alarme Setor**.
-3. Informe o IP mostrado no OLED do equipamento, por exemplo `192.168.1.50`.
+3. Informe o IP mostrado no LCD do equipamento, por exemplo `192.168.1.50`.
 4. Informe usuário `admin` e senha `admin`, conforme a configuração atual do firmware.
 5. Salve e aguarde o carregamento do painel.
 
@@ -768,7 +770,7 @@ Se o ESP32 estiver no modo de configuração Wi-Fi:
 2. Use no aplicativo o atalho para `http://192.168.4.1`.
 3. Após o ESP32 entrar na rede definitiva, atualize o endereço salvo no menu de conexão do aplicativo.
 
-Se o painel não abrir, verifique se o celular e o ESP32 estão na mesma rede, confirme o IP no OLED e desative temporariamente os dados móveis caso o Android esteja desviando o acesso da rede Wi-Fi local.
+Se o painel não abrir, verifique se o celular e o ESP32 estão na mesma rede, confirme o IP no LCD e desative temporariamente os dados móveis caso o Android esteja desviando o acesso da rede Wi-Fi local.
 
 ### 17.5 Atualização ou reinstalação
 
@@ -880,4 +882,4 @@ O sistema foi montado em camadas simples:
 - Kotlin/XML empacotam o painel como aplicativo Android;
 - PlatformIO e Gradle constroem os dois produtos.
 
-A principal característica da implementação é o uso de estados e temporizadores cooperativos no `loop()`. Isso permite que relés, sensores, agenda, servidor web, OTA, OLED e LEDs funcionem de forma coordenada sem depender de várias tarefas explícitas.
+A principal característica da implementação é o uso de estados e temporizadores cooperativos no `loop()`. Isso permite que relés, sensores, agenda, servidor web, OTA, LCD e LEDs funcionem de forma coordenada sem depender de várias tarefas explícitas.

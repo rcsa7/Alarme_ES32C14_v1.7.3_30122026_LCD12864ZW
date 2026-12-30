@@ -50,11 +50,14 @@ O ACK ou o desarmamento cancela tanto a contagem quanto o alarme auxiliar. O aut
 | LED RGB vermelho | 32 | PWM, anodo comum | PWM invertido |
 | LED RGB verde | 33 | PWM, anodo comum | PWM invertido |
 | LED RGB azul | 16 | PWM, anodo comum | PWM invertido |
-| LED integrado | 2 | Saida | Pisca durante configuracao Wi-Fi |
-| OLED SDA | 21 | I2C | - |
-| OLED SCL | 23 | I2C | - |
+| Botao de navegacao do LCD | 2 | `INPUT_PULLUP` | `LOW` |
+| LCD SID | 21 | SPI por software | Dados |
+| LCD CS | 4 | SPI por software | Selecao |
+| LCD SCK | 23 | SPI por software | Clock |
 
-O OLED usado e SH1106 I2C de 128x64. No boot, o firmware consulta os enderecos `0x3C` e `0x3D` e usa o primeiro que responder. A serial informa o endereco encontrado. Se nenhum responder, registra a falha e continua sem OLED. A deteccao confirma resposta I2C, nao a compatibilidade eletrica ou a exibicao correta dos caracteres.
+O display usado e o LCD grafico 12864ZW/ST7920 de 128x64 com o modulo SPI das fotos. Conecte CS a GPIO4, SCK a GPIO23, SID a GPIO21 e GND do modulo ao GND do ESP32. GPIO22 fica reservado a interface RS485 do shield. O botao de navegacao conecta GPIO2 ao GND quando pressionado; esse pino tambem e de strapping, portanto nao mantenha o botao pressionado durante boot/reset. O firmware inicializa o display via SPI por software; o boot continua mesmo se o LCD nao estiver conectado.
+
+No modulo adaptador, selecione o modo serial (PSB em OFF) e habilite a luz de fundo (BL em ON). Use os nomes dos sinais impressos na placa para conferir a orientacao do conector.
 
 ### 3.1 DIP switch SW1 da placa
 
@@ -102,7 +105,7 @@ Para um controlador que aceite sinal de corrente, o procedimento e equivalente, 
 Ao ligar ou reiniciar, o firmware executa esta sequencia:
 
 1. Inicia a serial em `115200` baud e registra o motivo do reset.
-2. Inicia o barramento I2C e o OLED.
+2. Inicializa o LCD 12864ZW/ST7920 via SPI.
 3. Configura sensores e botoes com `INPUT_PULLUP`.
 4. Configura os quatro reles (GPIO27, GPIO14, GPIO12 e GPIO13) inicialmente em `LOW`.
 5. Configura LEDs e canais PWM do RGB.
@@ -302,7 +305,7 @@ Quando existe disparo ou uma contagem/acionamento pendente da buzina auxiliar:
 5. Se algum continua aberto, bloqueia novo disparo.
 6. O bloqueio e removido somente depois que todos os sensores voltam para `HIGH`.
 
-Pressionar ACK sem disparo ou contagem pendente apenas ativa temporariamente o OLED; nao altera o estado armado. Um teste manual do GPIO12 em andamento continua ate o fim de sua duracao, independentemente do ACK.
+Pressionar ACK sem disparo ou contagem pendente apenas ativa temporariamente o LCD; nao altera o estado armado. Um teste manual do GPIO12 em andamento continua ate o fim de sua duracao, independentemente do ACK.
 
 ## 11. Testes Manuais
 
@@ -344,16 +347,27 @@ Como o LED e anodo comum, os valores PWM sao invertidos pelo firmware. A cor vio
 
 O vermelho acompanha `alarmTriggered` (alarme principal GPIO14), nao o estado independente do CH3. Apos o auto-reset do GPIO14, o RGB pode voltar ao azul mesmo com a buzina auxiliar ativa; confirme o CH3 pelo indicador web.
 
-### 12.2 OLED 128x64
+### 12.2 LCD grafico 12864ZW 128x64
 
-| Linha | Conteudo normal |
-| ---: | --- |
-| 1 | Versao do firmware |
-| 2 | IP ou `Sem WiFi` |
-| 3 | Hora atual |
-| 4 | Estado, violacao ou mensagem temporaria |
+O botao GPIO2 avanca entre nove telas:
 
-O OLED fica ligado durante pulso GPIO27, teste GPIO14, disparo GPIO14 ou portal Wi-Fi, ou pelo tempo solicitado. Fora dessas condicoes, entra em economia de energia. A duracao normal de retencao e 15 segundos. O CH3 sozinho nao mantem o OLED ligado nem mostra uma mensagem exclusiva na quarta linha. Pressionar o botao ACK para ativar o OLED tambem cancela uma contagem ou alarme CH3 pendente.
+1. **Boas-vindas:** imagem monocromatica apresentada tambem ao iniciar o ESP32.
+2. **Status:** armamento, sensores e hora.
+3. **Sensores:** estado individual dos setores e CH3.
+4. **Rede:** endereco IP, sinal Wi-Fi e hora.
+5. **Agenda:** origem da regra ativa e horarios de armar/desarmar.
+6. **Saidas:** estado instantaneo de CH1/GPIO27, CH2/GPIO14 e CH3/GPIO12.
+7. **CH4/GPIO13:** estado atual da regra e da saida, dia atual habilitado/desabilitado e horarios de ligar/desligar. A regra ativa inclui a continuacao noturna do dia anterior; a saida pode tambem estar ligada por teste manual.
+8. **Firmware:** versao, tempo desde o boot e motivo do ultimo reset.
+9. **Ajustes:** duracao do pulso, timeout do alarme e tempos do ciclo intermitente.
+
+Ao ligar o ESP32, a apresentacao comeca pela tela 1, com a imagem em monocromatico. A navegacao percorre as nove telas e volta a tela 1 apos a tela 9. Se o LCD dormir, o primeiro toque apenas desperta a ultima tela selecionada; os toques seguintes continuam a navegacao. Um alarme tem prioridade sobre a tela selecionada.
+
+Quando o alarme principal ou CH3 estiver pendente/ativo, a tela de alarme substitui temporariamente a pagina escolhida e o LCD permanece ligado. Em repouso, a imagem apaga apos 15 segundos. Se o LCD dormir, o primeiro toque no GPIO2 apenas o desperta na pagina selecionada; um novo toque avanca para a proxima tela.
+
+O botao GPIO5 continua despertando o LCD e executando ACK: silencia GPIO14 e cancela a contagem/alarme pendente do CH3, sem desarmar o sistema. O LED de status integrado no GPIO2 deixa de piscar durante a configuracao Wi-Fi porque esse pino agora e usado pelo botao de navegacao.
+
+A economia de energia desliga a imagem pelo controlador; com a chave BL do adaptador em ON, a luz de fundo pode continuar acesa.
 
 ## 13. Wi-Fi e Reset
 
@@ -363,7 +377,7 @@ O WiFiManager tenta usar uma rede previamente salva. Sem conexao, abre o portal:
 - Senha: `password`
 - IP tipico do AP: `192.168.4.1`
 
-Durante o portal, um sensor aberto gera aviso no OLED e no log, mas nao aciona o rele GPIO14.
+Durante o portal, um sensor aberto gera aviso no LCD e no log, mas nao aciona o rele GPIO14.
 
 ### 13.1 Botao fisico - reset das credenciais Wi-Fi
 
@@ -373,11 +387,11 @@ Para usar o botao de reset Wi-Fi:
 
 1. Com o ESP32 ligado, mantenha o botao de reset Wi-Fi pressionado.
 2. Aguarde pelo menos 8 segundos.
-3. Solte o botao assim que aparecer `Reset Wi-Fi...` no OLED ou o equipamento iniciar o reinicio.
+3. Solte o botao assim que aparecer `Reset Wi-Fi...` no LCD ou o equipamento iniciar o reinicio.
 4. No celular ou computador, conecte-se ao ponto de acesso `Alarme_ES32C14_v1.7.3_Oled`.
 5. Abra `192.168.4.1` no navegador e informe a nova rede Wi-Fi.
 
-Ao atingir 8 segundos, o firmware apaga as credenciais salvas, desconecta o Wi-Fi e reinicia o ESP32. Durante esse procedimento, a mensagem `Reset Wi-Fi...` pode ser exibida no OLED. O ponto de acesso usa a senha `password`.
+Ao atingir 8 segundos, o firmware apaga as credenciais salvas, desconecta o Wi-Fi e reinicia o ESP32. Durante esse procedimento, a mensagem `Reset Wi-Fi...` pode ser exibida no LCD. O ponto de acesso usa a senha `password`.
 
 O botao de reset usa `INPUT_PULLUP`: em repouso o GPIO17 fica em `HIGH` e, quando pressionado, fica em `LOW`. Um toque curto nao executa o reset; e necessario manter o botao pressionado durante todo o periodo.
 
@@ -476,7 +490,7 @@ No VS Code, `PIO: Upload Completo (FS + FW)` envia primeiro o SPIFFS e depois o 
 ## 19. Procedimento de Teste Recomendado
 
 1. Ligue o equipamento com todos os setores fechados.
-2. Confirme versao, IP e hora no OLED/painel.
+2. Confirme versao, IP e hora no LCD/painel.
 3. Confira a fonte da agenda e a janela ativa.
 4. Configure uma janela curta de teste.
 5. Na entrada da janela, confirme pulso no GPIO27, LED azul e estado `ARMADO`.

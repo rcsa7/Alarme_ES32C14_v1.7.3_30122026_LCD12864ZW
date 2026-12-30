@@ -7,9 +7,9 @@
  * - CH3/GPIO12: buzina auxiliar intermitente após 300 s da primeira violação.
  * - CH4/GPIO13: relé com agenda semanal independente.
  * - Sensores de setor em GPIO19 e GPIO18.
- * - Botão físico ACK em GPIO5 e reset Wi-Fi em GPIO17.
+ * - Botão de navegação do LCD em GPIO2; ACK em GPIO5; reset Wi-Fi em GPIO17.
  * - LED RGB local em GPIO32, GPIO33 e GPIO16.
- * - OLED I2C SH1106 128x64 em SDA=21 e SCL=23; detecção em 0x3C e 0x3D.
+ * - LCD grafico 12864ZW/ST7920 128x64 em SPI: CS=4, SCK=23 e SID=21.
  *
  * Funcionalidades principais:
  * - Lógica de alarme com latch, intermitência e auto-reset.
@@ -19,7 +19,7 @@
  * - CH3 permanece em alarme até ACK ou reinicialização do estado pela agenda.
  * - Testes manuais dos relés e dos setores.
  * - Agendamento semanal do relé auxiliar em GPIO13.
- * - OLED SH1106 acionado por evento e mantido ligado por até 15 s fora dos estados críticos.
+ * - LCD inicia na imagem de boas-vindas (tela 1/9), percorre nove telas e dorme após 15 s fora dos estados críticos.
  * - Monitoramento de 2 setores ativos.
  *
  * Funcionalidades:
@@ -30,7 +30,7 @@
  *   // GPIO14 - Relé da Buzina de Alarme (Sensores)
  *   // GPIO12 - Relé CH3: buzina auxiliar de alta potência sonora
  *   // GPIO13 - Relé CH4: agenda semanal e teste manual
- *   // GPIO2  - LED de status da placa
+ *   // GPIO2  - Botão de navegação do LCD (ativo em LOW)
  *   // GPIO19 - Sensor Setor 1 -IN1 ---REED SWITCH
  *   // GPIO18 - Sensor Setor 2 -IN2----REED SWITCH
  *   // GPIO5  - Botão físico de reconhecimento alarme (NA, INPUT_PULLUP) IN3
@@ -41,9 +41,10 @@
  *   // RGB_GREEN_PIN 33 // LED GREEN (FIO PRETO)
  *   // RGB_BLUE_PIN  16 // LED BLUE (FIO VERDE)
  *
- * // --- CONFIGURAÇÃO DO OLED I2C SH1106 ---
- *   // I2C_SDA_PIN = 21; // ESP32
- *   // I2C_SCL_PIN = 23; // ESP32
+ * // --- CONFIGURAÇÃO DO LCD 12864ZW/ST7920 ---
+ *   // LCD_DATA_PIN = 21; // SID
+ *   // LCD_CLOCK_PIN = 23; // SCK
+ *   // LCD_CS_PIN = 4; // CS
  *
  * // WIFI_AP_NAME = "Alarme_ES32C14_v1.7.3_Oled";
  * // WIFI_AP_PASSWORD = "password";
@@ -61,18 +62,17 @@
 #include <WebServer.h>                
 #include <DNSServer.h>
 #include <WiFiManager.h>              
-#include <Ticker.h>                   
 #include <NTPClient.h>
 #include <SPIFFS.h>                   
 #include <ArduinoJson.h>              
 #include <HTTPUpdateServer.h>         
-#include <Wire.h>
 #include <U8g2lib.h>
+#include "welcome_bitmap.h"
 #include <esp_system.h>
 #include <time.h>
 
 // --- CONFIGURAÇÕES DE HARDWARE E PINAGEM ---
-#define BUILTIN_LED 2                   // GPIO2 - LED de status da placa
+#define LCD_NAV_BUTTON_PIN 2            // GPIO2 - Navegacao LCD; nao pressionar durante boot/reset
 
 // PINOS DE SAÍDA (RELÉS)
 #define RELAY_PULSE_PIN 27              // GPIO27 - Relé do Pulso/Teste (Timer)
@@ -84,7 +84,7 @@
 #define REED1_PIN 19                    // GPIO19 - Sensor Setor 1 --IN1
 #define REED2_PIN 18                    // GPIO18 - Sensor Setor 2 --IN2
 // BOTÃO FÍSICO DE ACK
-#define ACK_BUTTON_PIN 5                // GPIO5 --IN3 Botão Físico de Reconhecimento ALARME (NA, INPUT_PULLUP)
+#define ACK_BUTTON_PIN 5                // GPIO5 --IN3 Botao de despertar LCD/reconhecimento de alarme
 #define WIFI_RESET_BUTTON_PIN 17        // GPIO17-- IN4 Botão físico de reset Wi-Fi (NA, INPUT_PULLUP)
 
 const uint8_t SECTOR_COUNT = 2;
@@ -119,14 +119,15 @@ const uint8_t RGB_BLUE_CHANNEL = 2;
 const uint8_t DISARMED_YELLOW_RED_LEVEL = 255;
 const uint8_t DISARMED_YELLOW_GREEN_LEVEL = 200;
 
-// --- CONFIGURAÇÃO DO OLED I2C SH1106 ---
-U8G2_SH1106_128X64_NONAME_F_HW_I2C* oled = nullptr;
-const int I2C_SDA_PIN = 21; // GPIO21 - Dados I2C
-const int I2C_SCL_PIN = 23; // GPIO23 - Clock I2C
+// --- CONFIGURAÇÃO DO LCD GRAFICO 12864ZW (CONTROLADOR ST7920) ---
+U8G2_ST7920_128X64_F_SW_SPI* oled = nullptr;
+const uint8_t LCD_CLOCK_PIN = 23; // GPIO23 - SCK
+const uint8_t LCD_DATA_PIN = 21;  // GPIO21 - SID
+const uint8_t LCD_CS_PIN = 4;     // GPIO4 - CS (porta livre do shield)
 
-#define FW_VERSION "v1.7.3_28122026"
+#define FW_VERSION "v1.7.3_30122026"
 
-const char* WIFI_AP_NAME = "Alarme_ES32C14_v1.7.3_Oled";
+const char* WIFI_AP_NAME = "Alarme_ES32C14_v1.7.3_LCDFW";
 const char* WIFI_AP_PASSWORD = "password";
 const char* OTA_HOSTNAME = "ota_alarme_esp32";
 
@@ -171,7 +172,6 @@ const long BRAZIL_UTC_OFFSET_SECONDS = -3 * 3600; // Brasil (BRT)
 NTPClient ntp(ntpUDP, "br.pool.ntp.org", BRAZIL_UTC_OFFSET_SECONDS, 60000);
 WebServer server(80);                       
 HTTPUpdateServer httpUpdater;              
-Ticker ticker;
 String currentTimeFormatted = "--:--:--";
 unsigned long lastCheck = 0;
 const long checkInterval = 1000;
@@ -203,6 +203,11 @@ const long debounceDelay = 50;
 int lastButtonReading = HIGH;
 int stableButtonState = HIGH;
 unsigned long lastDebounceTime = 0;
+int lastNavigationButtonReading = HIGH;
+int stableNavigationButtonState = HIGH;
+unsigned long lastNavigationDebounceTime = 0;
+const uint8_t LCD_PAGE_COUNT = 9;
+uint8_t lcdPage = 0;
 bool waitSensorsNormalizationAfterAck = false;
 bool scheduleStateInitialized = false;
 bool previousInsideArmedWindow = false;
@@ -217,6 +222,7 @@ const unsigned long OLED_POWER_HOLD_MS = 15000;
 char oledTempLine3[21] = "";
 unsigned long oledTempLine3UntilMs = 0;
 unsigned long oledPowerUntilMs = 0;
+bool oledDisplaySleeping = false;
 
 void oledPrintLine(uint8_t row, const String& text);
 void requestOledPower(unsigned long durationMs = OLED_POWER_HOLD_MS);
@@ -304,14 +310,8 @@ void updateRgbIndicator(unsigned long currentMillis) {
 
 // --- FUNÇÕES DE UTILIDADE ---
 
-void tick() {
-    int state = digitalRead(BUILTIN_LED);
-    digitalWrite(BUILTIN_LED, !state);
-}
-
 void configModeCallback (WiFiManager *myWiFiManager) {
     wifiConfigPortalActive = true;
-    ticker.attach(0.2, tick);
 
     requestOledPower(20000);
     oledPrintLine(1, "Wi-Fi: config. ativa");
@@ -810,52 +810,166 @@ void requestOledPower(unsigned long durationMs) {
         oledPowerUntilMs = requestedUntil;
     }
     oled->setPowerSave(false);
+    oledDisplaySleeping = false;
+}
+
+void drawOledWelcomeScreen() {
+    if (oled == nullptr) return;
+
+    oled->clearBuffer();
+    oled->setDrawColor(1);
+    oled->drawXBMP(0, 0, 48, 64, welcomeImageBitmap);
+    oled->drawVLine(50, 0, 64);
+    oled->drawFrame(53, 1, 74, 62);
+    oled->setFont(u8g2_font_5x8_tf);
+    oled->drawStr(57, 15, "TELA 1/9");
+    oled->drawStr(57, 27, "BEM-VINDO");
+    oled->drawStr(57, 39, "ALARME");
+    oled->drawStr(57, 51, "ESP32");
+    oled->setFont(u8g2_font_4x6_tf);
+    oled->drawStr(57, 61, FW_VERSION);
+    oled->sendBuffer();
 }
 
 void applyOledPowerPolicy() {
     if (oled == nullptr) return;
 
-    bool criticalState = pulseActive || alarmTestActive || alarmTriggered || wifiConfigPortalActive;
+    bool criticalState = pulseActive || alarmTestActive || alarmTriggered ||
+        relay12ViolationPending || relay12AlarmActive || wifiConfigPortalActive;
     bool holdActive = (long)(millis() - oledPowerUntilMs) < 0;
 
-    // CH3 sozinho não mantém o OLED ligado; valem os estados críticos acima e a retenção temporária.
+    // CH3 sozinho não mantém o LCD habilitado; valem os estados críticos acima e a retenção temporária.
     if (criticalState || holdActive) {
         oled->setPowerSave(false);
+        oledDisplaySleeping = false;
     } else {
         oled->setPowerSave(true);
+        oledDisplaySleeping = true;
     }
 }
 
 void updateOledStatus() {
     applyOledPowerPolicy();
 
-    String ipInfo = "Sem WiFi";
-    if (WiFi.status() == WL_CONNECTED) {
-        ipInfo = WiFi.localIP().toString();
+    if (alarmTriggered || relay12ViolationPending || relay12AlarmActive) {
+        oledPrintLine(0, alarmTriggered ? "!!! ALARME !!!" : "ALARME AUXILIAR");
+        if (violatedSector > 0 && violatedGpio >= 0) {
+            oledPrintLine(1, "Setor " + String(violatedSector) + " GPIO " + String(violatedGpio));
+        } else {
+            oledPrintLine(1, "Verifique os setores");
+        }
+
+        if (relay12AlarmActive) {
+            oledPrintLine(2, "CH3: ATIVO");
+        } else if (relay12ViolationPending) {
+            unsigned long elapsedMs = millis() - relay12ViolationTime;
+            unsigned long remainingSeconds = elapsedMs >= RELAY12_ALARM_DELAY_MS
+                ? 0
+                : (RELAY12_ALARM_DELAY_MS - elapsedMs + 999) / 1000;
+            String remaining = String(remainingSeconds / 60) + ":" +
+                (remainingSeconds % 60 < 10 ? "0" : "") + String(remainingSeconds % 60);
+            oledPrintLine(2, "CH3 em " + remaining);
+        } else {
+            oledPrintLine(2, "CH3: aguardando");
+        }
+        oledPrintLine(3, "Hora: " + currentTimeFormatted);
+        return;
     }
 
-    oledPrintLine(0, String(FW_VERSION));
-    oledPrintLine(1, "IP: " + ipInfo);
-    oledPrintLine(2, "Hora: " + currentTimeFormatted);
+    if (lcdPage == 0) {
+        drawOledWelcomeScreen();
+        return;
+    }
+
+    String sector1Status = digitalRead(REED1_PIN) == LOW ? "ABERTO" : "OK";
+    String sector2Status = digitalRead(REED2_PIN) == LOW ? "ABERTO" : "OK";
+
+    if (lcdPage == 1) {
+        oledPrintLine(0, "Tela 2/9: STATUS");
+        oledPrintLine(1, alarmSystemArmed ? "Sistema: ARMADO" : "Sistema: DESARMADO");
+        oledPrintLine(2, "S1 " + sector1Status + "  S2 " + sector2Status);
+        oledPrintLine(3, "Hora: " + currentTimeFormatted);
+    } else if (lcdPage == 2) {
+        oledPrintLine(0, "Tela 3/9: SENSORES");
+        oledPrintLine(1, "Setor 1: " + sector1Status);
+        oledPrintLine(2, "Setor 2: " + sector2Status);
+        if (relay12AlarmActive) {
+            oledPrintLine(3, "CH3: ATIVO");
+        } else if (relay12ViolationPending) {
+            oledPrintLine(3, "CH3: PENDENTE");
+        } else {
+            oledPrintLine(3, "CH3: NORMAL");
+        }
+    } else if (lcdPage == 3) {
+        oledPrintLine(0, "Tela 4/9: REDE");
+        if (WiFi.status() == WL_CONNECTED) {
+            oledPrintLine(1, "IP: " + WiFi.localIP().toString());
+            oledPrintLine(2, "Sinal: " + String(WiFi.RSSI()) + " dBm");
+        } else {
+            oledPrintLine(1, "Wi-Fi: desconectado");
+            oledPrintLine(2, "Sem endereco IP");
+        }
+        oledPrintLine(3, "Hora: " + currentTimeFormatted);
+    } else if (lcdPage == 4) {
+        oledPrintLine(0, "Tela 5/9: AGENDA");
+        const char* scheduleSourceLabel = strcmp(activeScheduleSource, "weekly") == 0 ? "Semanal" :
+            (strcmp(activeScheduleSource, "monthly") == 0 ? "Mensal" : "Base");
+        oledPrintLine(1, "Origem: " + String(scheduleSourceLabel));
+        oledPrintLine(2, "Arma: " + String(activeArmTime));
+        oledPrintLine(3, "Desarma: " + String(activeDisarmTime));
+    } else if (lcdPage == 5) {
+        oledPrintLine(0, "Tela 6/9: SAIDAS");
+        oledPrintLine(1, String("CH1 G27: ") + (digitalRead(RELAY_PULSE_PIN) == HIGH ? "ON" : "OFF"));
+        oledPrintLine(2, String("CH2 G14: ") + (digitalRead(RELAY_ALARM_PIN) == HIGH ? "ON" : "OFF"));
+        oledPrintLine(3, String("CH3 G12: ") + (digitalRead(RELAY_CH3_PIN) == HIGH ? "ON" : "OFF"));
+    } else if (lcdPage == 6) {
+        static const char* weekdayLabels[] = {"Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sab"};
+        int weekDay = -1;
+        int monthDay = -1;
+
+        oledPrintLine(0, "Tela 7/9: CH4 G13");
+        if (getCurrentDateParts(weekDay, monthDay)) {
+            const ScheduleSlot& todayRule = relay13WeeklySchedule[weekDay];
+            String ruleState = relay13ScheduledActive ? "ON" : "OFF";
+            String outputState = digitalRead(RELAY_CH4_PIN) == HIGH ? "ON" : "OFF";
+            oledPrintLine(1, "Regra: " + ruleState + " Saida: " + outputState);
+            oledPrintLine(2, String(weekdayLabels[weekDay]) + ": " +
+                (todayRule.enabled ? "HABILITADA" : "DESATIVADA"));
+            oledPrintLine(3, "Liga " + String(todayRule.arm).substring(0, 5) +
+                " Desl " + String(todayRule.disarm).substring(0, 5));
+        } else {
+            oledPrintLine(1, "NTP: aguardando");
+            oledPrintLine(2, String("Saida: ") +
+                (digitalRead(RELAY_CH4_PIN) == HIGH ? "ON" : "OFF"));
+            oledPrintLine(3, "Regra indisponivel");
+        }
+    } else if (lcdPage == 7) {
+        unsigned long uptimeSeconds = millis() / 1000UL;
+        unsigned long uptimeDays = uptimeSeconds / 86400UL;
+        unsigned long uptimeHours = (uptimeSeconds / 3600UL) % 24UL;
+        unsigned long uptimeMinutes = (uptimeSeconds / 60UL) % 60UL;
+        String uptime = "Up: " + String(uptimeDays) + "d " + String(uptimeHours) + "h " +
+            (uptimeMinutes < 10 ? "0" : "") + String(uptimeMinutes) + "m";
+
+        oledPrintLine(0, "Tela 8/9: FIRMWARE");
+        oledPrintLine(1, String(FW_VERSION));
+        oledPrintLine(2, uptime);
+        oledPrintLine(3, "Reset: " + getResetReasonText());
+    } else {
+        oledPrintLine(0, "Tela 9/9: AJUSTES");
+        oledPrintLine(1, "Pulso: " + String(pulseDurationMs / 1000) + "s");
+        oledPrintLine(2, "Timeout: " + String(alarmTimeoutMs / 1000) + "s");
+        oledPrintLine(3, "Ciclo: " + String(alarmCycleDurationMs) + "/" +
+            String(alarmCycleIntervalMs) + "ms");
+    }
 
     if (oledTempLine3[0] != '\0') {
         if (millis() < oledTempLine3UntilMs) {
             oledPrintLine(3, String(oledTempLine3));
-            return;
+        } else {
+            oledTempLine3[0] = '\0';
+            oledTempLine3UntilMs = 0;
         }
-
-        oledTempLine3[0] = '\0';
-        oledTempLine3UntilMs = 0;
-    }
-
-    if (alarmTriggered && violatedSector > 0 && violatedGpio >= 0) {
-        oledPrintLine(3, "Viol S" + String(violatedSector) + " G" + String(violatedGpio));
-    } else if (alarmTriggered) {
-        oledPrintLine(3, "Status: ALARME");
-    } else if (alarmSystemArmed) {
-        oledPrintLine(3, "Status: ARMADO");
-    } else {
-        oledPrintLine(3, "Status: DESARMADO");
     }
 }
 
@@ -1771,39 +1885,22 @@ void setup() {
     Serial.begin(115200);   
     addEventLog("Boot: iniciando firmware " + String(FW_VERSION) + " | Reset=" + getResetReasonText());
 
-    Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
-    uint8_t oledAddress = 0;
-    const uint8_t OLED_I2C_ADDRESSES[] = {0x3C, 0x3D};
-    for (uint8_t index = 0; index < 2; index++) {
-        Wire.beginTransmission(OLED_I2C_ADDRESSES[index]);
-        if (Wire.endTransmission() == 0) {
-            oledAddress = OLED_I2C_ADDRESSES[index];
-            break;
-        }
-    }
-
-    if (oledAddress == 0) {
-        Serial.println("OLED I2C nao encontrado em 0x3C ou 0x3D");
-        addEventLog("OLED I2C nao encontrado");
-    } else {
-        oled = new U8G2_SH1106_128X64_NONAME_F_HW_I2C(U8G2_R0, U8X8_PIN_NONE);
-        oled->setI2CAddress(oledAddress << 1);
-        oled->begin();
-        oled->clearBuffer();
-        oled->setFont(u8g2_font_6x10_tf);
-        Serial.printf("OLED SH1106 encontrado no endereco 0x%02X\n", oledAddress);
-        oledPrintLine(0, String(FW_VERSION));
-        oledPrintLine(1, "Wi-Fi: procurando");
-        oledPrintLine(2, "Rede salva / portal");
-        oledPrintLine(3, "Aguarde Wi-Fi...");
-        requestOledPower(15000);
-    }
+    oled = new U8G2_ST7920_128X64_F_SW_SPI(
+        U8G2_R0, LCD_CLOCK_PIN, LCD_DATA_PIN, LCD_CS_PIN, U8X8_PIN_NONE);
+    oled->begin();
+    oled->clearBuffer();
+    oled->setFont(u8g2_font_6x10_tf);
+    Serial.println("LCD 12864ZW/ST7920 inicializado via SPI");
+    addEventLog("LCD 12864ZW/ST7920 inicializado via SPI");
+    requestOledPower(OLED_POWER_HOLD_MS);
+    drawOledWelcomeScreen();
 
     // Configuração de Pinos de ENTRADA 
     pinMode(REED1_PIN, INPUT_PULLUP);
     pinMode(REED2_PIN, INPUT_PULLUP);
     pinMode(ACK_BUTTON_PIN, INPUT_PULLUP); 
     pinMode(WIFI_RESET_BUTTON_PIN, INPUT_PULLUP);
+    pinMode(LCD_NAV_BUTTON_PIN, INPUT_PULLUP);
     
     // Configuração de Pinos de SAÍDA (Relés e LED)
     pinMode(RELAY_PULSE_PIN, OUTPUT);
@@ -1815,9 +1912,6 @@ void setup() {
     pinMode(RELAY_CH4_PIN, OUTPUT);
     digitalWrite(RELAY_CH4_PIN, LOW);
     
-    pinMode(BUILTIN_LED, OUTPUT);
-    digitalWrite(BUILTIN_LED, HIGH); 
-
     // Configuração do LED RGB Ânodo Comum (PWM) para API do core Arduino-ESP32 2.x
     ledcSetup(RGB_RED_CHANNEL, RGB_PWM_FREQ_HZ, RGB_PWM_BITS);
     ledcSetup(RGB_GREEN_CHANNEL, RGB_PWM_FREQ_HZ, RGB_PWM_BITS);
@@ -1843,8 +1937,6 @@ void setup() {
     loadConfig();
     loadAuthConfig();
     Serial.printf("Horario configurado - Armar: %s | Desarmar: %s\n", armTime, disarmTime);
-    ticker.attach(0.6, tick);
-
     // --- WiFiManager e Conexão ---
     WiFiManager wifiManager;
     wifiManager.setConnectTimeout(15);
@@ -1883,9 +1975,6 @@ void setup() {
 
     addEventLog("Wi-Fi conectado IP=" + WiFi.localIP().toString());
 
-    ticker.detach();
-    digitalWrite(BUILTIN_LED, LOW); 
-    
     // --- mDNS, OTA, NTP (Setup de Comunicação) ---
     if (MDNS.begin("alarmeesp")) { MDNS.addService("http", "tcp", 80); }
     ArduinoOTA.setHostname(OTA_HOSTNAME); 
@@ -1995,12 +2084,34 @@ void loop() {
             // Detecta a borda de descida (pressão do botão: HIGH -> LOW)
             if (stableButtonState == LOW) {
                 requestOledPower(15000);
-                showTemporaryOledLine3("OLED ativado", 1500);
+                showTemporaryOledLine3("LCD ativado", 1500);
                 performAlarmAcknowledge();
             }
         }
     }
     lastButtonReading = reading;  
+
+    // --- BOTAO DE NAVEGACAO DO LCD (GPIO2, ativo em LOW) ---
+    int navigationReading = digitalRead(LCD_NAV_BUTTON_PIN);
+    if (navigationReading != lastNavigationButtonReading) {
+        lastNavigationDebounceTime = currentMillis;
+    }
+
+    if ((currentMillis - lastNavigationDebounceTime) > debounceDelay) {
+        if (navigationReading != stableNavigationButtonState) {
+            stableNavigationButtonState = navigationReading;
+            if (stableNavigationButtonState == LOW) {
+                bool criticalState = pulseActive || alarmTestActive || alarmTriggered ||
+                    relay12ViolationPending || relay12AlarmActive || wifiConfigPortalActive;
+                bool wasSleeping = oledDisplaySleeping ||
+                    (!criticalState && (long)(currentMillis - oledPowerUntilMs) >= 0);
+                if (!wasSleeping) lcdPage = (lcdPage + 1) % LCD_PAGE_COUNT;
+                requestOledPower(15000);
+                updateOledStatus();
+            }
+        }
+    }
+    lastNavigationButtonReading = navigationReading;
 
     // --- 0.5 TESTES MANUAIS TEMPORIZADOS DOS RELÉS ---
     if (alarmTestActive && !alarmTriggered) {
